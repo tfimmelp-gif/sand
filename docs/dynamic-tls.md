@@ -34,11 +34,13 @@ Set these production environment values before testing real domains:
 NEXTAUTH_URL=https://yourplatform.com
 NEXT_PUBLIC_APP_DOMAIN=yourplatform.com
 PUBLIC_SERVER_IP=<your-production-server-ip>
+PUBLIC_SERVER_IPV6=<your-production-ipv6-if-used>
 PLATFORM_CNAME_TARGET=yourplatform.com
 ```
 
 For each owned root domain, create an `A` record pointing to `PUBLIC_SERVER_IP`.
 For each owned subdomain, create either an `A` record pointing to `PUBLIC_SERVER_IP` or a `CNAME` pointing to `PLATFORM_CNAME_TARGET`.
+The Admin Domain Pool performs live public DNS queries and compares the answers with these values. Documentation-only IP ranges such as `203.0.113.0/24` are treated as unconfigured so they cannot produce a false passing result. If IPv6 is not deployed, leave `PUBLIC_SERVER_IPV6` empty.
 
 ## Nginx Alternative
 

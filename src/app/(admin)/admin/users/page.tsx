@@ -7,6 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { SignOutButton } from "@/components/sign-out-button";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { AuthenticatorSettingsPanel } from "@/components/authenticator-settings-panel";
+import { AdminDomainPool, type AdminGlobalDomain } from "@/components/admin-domain-pool";
 import { formatExpiry } from "@/lib/expiration";
 
 type AdminUser = {
@@ -34,20 +35,7 @@ type AdminUser = {
   };
 };
 
-type GlobalDomain = {
-  id: string;
-  hostString: string;
-  status: string;
-  isGlobal: boolean;
-  createdAt: string;
-  _count?: {
-    links: number;
-  };
-  assignedUsers?: Array<{
-    id: string;
-    email: string;
-  }>;
-};
+type GlobalDomain = AdminGlobalDomain;
 
 type ManagedLink = {
   id: string;
@@ -91,19 +79,6 @@ type PagePreset = {
   }>;
 };
 
-type DomainDnsStatus = {
-  domain: string;
-  expectedA: string | null;
-  expectedCname: string | null;
-  aRecords: string[];
-  aaaaRecords: string[];
-  cnameRecords: string[];
-  resolves: boolean;
-  pointsToServer: boolean;
-  recommendedRecord: string;
-  error?: string;
-};
-
 function asArray<T>(value: unknown): T[] {
   return Array.isArray(value) ? (value as T[]) : [];
 }
@@ -129,7 +104,6 @@ export default function SuperAdminUsersPage() {
   const [isUploadingPresetZip, setIsUploadingPresetZip] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [globalDomainHost, setGlobalDomainHost] = useState("");
   const [linkTenantId, setLinkTenantId] = useState("");
   const [linkDomainId, setLinkDomainId] = useState("");
   const [linkPagePreset, setLinkPagePreset] = useState("minimal");
@@ -138,7 +112,6 @@ export default function SuperAdminUsersPage() {
   const [linkSlug, setLinkSlug] = useState("");
   const [linkDestination, setLinkDestination] = useState("");
   const [message, setMessage] = useState("");
-  const [domainMessage, setDomainMessage] = useState("");
   const [linkMessage, setLinkMessage] = useState("");
   const [presetMessage, setPresetMessage] = useState("");
   const [assigningDomainUserId, setAssigningDomainUserId] = useState("");
@@ -163,13 +136,7 @@ export default function SuperAdminUsersPage() {
   const [clearingAliasesLinkId, setClearingAliasesLinkId] = useState("");
   const [isAuthorized, setIsAuthorized] = useState(false);
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
-  const [dnsStatuses, setDnsStatuses] = useState<Record<string, DomainDnsStatus>>({});
-  const [checkingDnsDomainId, setCheckingDnsDomainId] = useState("");
   const activeGlobalDomains = useMemo(() => globalDomains.filter((domain) => domain.status === "ACTIVE"), [globalDomains]);
-  const failingDnsStatuses = useMemo(
-    () => Object.values(dnsStatuses).filter((status) => status.error || !status.pointsToServer),
-    [dnsStatuses],
-  );
   const selectedTenant = useMemo(() => users.find((user) => user.id === linkTenantId), [linkTenantId, users]);
   const selectedTenantAssignedDomain = useMemo(
     () =>
@@ -181,15 +148,8 @@ export default function SuperAdminUsersPage() {
 
   function domainAssignmentLabel(domain: GlobalDomain) {
     const assignedUsers = domain.assignedUsers ?? [];
-
-    if (assignedUsers.length === 0) {
-      return "Unassigned";
-    }
-
-    if (assignedUsers.length === 1) {
-      return `Assigned to ${assignedUsers[0].email}`;
-    }
-
+    if (assignedUsers.length === 0) return "Unassigned";
+    if (assignedUsers.length === 1) return `Assigned to ${assignedUsers[0].email}`;
     return `Reused by ${assignedUsers.length} tenants`;
   }
 
@@ -255,38 +215,6 @@ export default function SuperAdminUsersPage() {
 
     const payload = await response.json().catch(() => ({ error: "Provisioning failed." }));
     setMessage(payload.error ?? "Provisioning failed.");
-  }
-
-  async function handleCreateGlobalDomain(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setDomainMessage("");
-    const normalizedDomain = globalDomainHost.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "").replace(/:\d+$/, "");
-
-    if (globalDomains.some((domain) => domain.hostString === normalizedDomain)) {
-      setDomainMessage("That global domain is already registered.");
-      return;
-    }
-
-    const response = await fetch("/api/admin/domains", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ hostString: normalizedDomain, status: "ACTIVE" }),
-    });
-
-    if (response.ok) {
-      setGlobalDomainHost("");
-      setDomainMessage("Global domain added.");
-      await fetchGlobalDomains();
-      return;
-    }
-
-    const responseText = await response.text();
-    try {
-      const payload = JSON.parse(responseText) as { error?: string };
-      setDomainMessage(payload.error ?? `Unable to add global domain. (${response.status})`);
-    } catch {
-      setDomainMessage(responseText || `Unable to add global domain. (${response.status})`);
-    }
   }
 
   async function handleCreateManagedLink(event: React.FormEvent<HTMLFormElement>) {
@@ -748,37 +676,6 @@ export default function SuperAdminUsersPage() {
     const payload = await response.json().catch(() => ({ error: "Unable to save auto-rotation policy." }));
     setMessage(payload.error ?? "Unable to save auto-rotation policy.");
     setSavingTenantAccessUserId("");
-  }
-
-  async function handleCheckDomainDns(domain: GlobalDomain) {
-    setCheckingDnsDomainId(domain.id);
-
-    const response = await fetch(`/api/admin/domains/dns-status?domain=${encodeURIComponent(domain.hostString)}`);
-
-    if (response.ok) {
-      const status = (await response.json()) as DomainDnsStatus;
-      setDnsStatuses((current) => ({ ...current, [domain.id]: status }));
-      setCheckingDnsDomainId("");
-      return;
-    }
-
-    const payload = (await response.json().catch(() => ({ error: "Unable to check DNS." }))) as { error?: string };
-    setDnsStatuses((current) => ({
-      ...current,
-      [domain.id]: {
-        domain: domain.hostString,
-        expectedA: null,
-        expectedCname: null,
-        aRecords: [],
-        aaaaRecords: [],
-        cnameRecords: [],
-        resolves: false,
-        pointsToServer: false,
-        recommendedRecord: "A",
-        error: payload.error ?? "Unable to check DNS.",
-      },
-    }));
-    setCheckingDnsDomainId("");
   }
 
   const selectedPresetFile =
@@ -1344,133 +1241,12 @@ export default function SuperAdminUsersPage() {
         </CardContent>
       </Card>
 
-      <Card id="domain-pool">
-        <CardHeader className="bg-cyan-500/10">
-          <CardTitle className="flex items-center gap-3">
-            <span className="dashboard-icon h-8 w-8 text-cyan-300">
-              <svg aria-hidden="true" viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2">
-                <circle cx="12" cy="12" r="10" />
-                <path d="M2 12h20" />
-                <path d="M12 2a15.3 15.3 0 0 1 0 20" />
-                <path d="M12 2a15.3 15.3 0 0 0 0 20" />
-              </svg>
-            </span>
-            Domain Pool
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={handleCreateGlobalDomain} className="grid gap-4 md:grid-cols-[1fr_auto] md:items-end">
-            <label className="text-sm font-medium text-slate-700">
-              Platform-Owned Domain
-              <input
-                value={globalDomainHost}
-                onChange={(event) => setGlobalDomainHost(event.target.value)}
-                placeholder="go.yourplatform.com"
-                className="mt-1 h-10 w-full rounded-md border border-slate-300 px-3 outline-none focus:border-slate-900"
-                required
-              />
-            </label>
-            <Button type="submit">Add Global Domain</Button>
-          </form>
-          {domainMessage ? <p className="mt-4 text-sm font-medium text-slate-600">{domainMessage}</p> : null}
-
-          <div className="mt-4 grid gap-3 md:grid-cols-3">
-            <div className="dashboard-subpanel p-3 shadow-none">
-              <p className="text-xs font-bold uppercase text-cyan-300">Domain Health</p>
-              <p className="mt-1 text-2xl font-black text-slate-950">
-                {Object.keys(dnsStatuses).length}/{globalDomains.length}
-              </p>
-              <p className="text-xs text-slate-500">Checked domains</p>
-            </div>
-            <div className="dashboard-subpanel p-3 shadow-none">
-              <p className="text-xs font-bold uppercase text-emerald-300">Passing</p>
-              <p className="mt-1 text-2xl font-black text-slate-950">
-                {Object.values(dnsStatuses).filter((status) => status.pointsToServer).length}
-              </p>
-              <p className="text-xs text-slate-500">Pointing to this platform</p>
-            </div>
-            <div className="dashboard-subpanel p-3 shadow-none">
-              <p className="text-xs font-bold uppercase text-red-300">Failing</p>
-              <p className="mt-1 text-2xl font-black text-slate-950">{failingDnsStatuses.length}</p>
-              <p className="text-xs text-slate-500">Need DNS attention</p>
-            </div>
-          </div>
-
-          {failingDnsStatuses.length > 0 ? (
-            <div className="mt-3 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">
-              <p className="font-bold">Failing domains</p>
-              <p className="mt-1">
-                {failingDnsStatuses.map((status) => `${status.domain}: ${status.error || "not pointing to platform"}`).join(" / ")}
-              </p>
-            </div>
-          ) : null}
-
-          <div className="mt-5 grid gap-3">
-            {globalDomains.map((domain) => (
-              <div key={domain.id} className="dashboard-row grid gap-3 p-3 xl:grid-cols-[1.2fr_1.1fr_auto] xl:items-center">
-                <div>
-                  <p className="font-semibold text-slate-950">{domain.hostString}</p>
-                  <p className="text-sm text-slate-500">
-                    {domain._count?.links ?? 0} links assigned / {domainAssignmentLabel(domain)}
-                  </p>
-                  {domain.assignedUsers && domain.assignedUsers.length > 0 ? (
-                    <p className="mt-1 max-w-2xl truncate text-xs text-slate-400">
-                      Tenants: {domain.assignedUsers.map((user) => user.email).join(", ")}
-                    </p>
-                  ) : null}
-                </div>
-
-                <div className="dashboard-subpanel min-w-0 p-3 text-xs shadow-none">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="font-bold uppercase text-cyan-200">DNS</p>
-                    <span className="rounded-full bg-cyan-50 px-2 py-0.5 font-bold text-cyan-700">
-                      A or CNAME
-                    </span>
-                  </div>
-                  <p className="mt-2 truncate text-slate-500">
-                    Root: A to server IP. Subdomain: CNAME to platform host or A to server IP.
-                  </p>
-                  {dnsStatuses[domain.id] ? (
-                    <div className="mt-3 space-y-1">
-                      <p className={dnsStatuses[domain.id].pointsToServer ? "font-bold text-emerald-300" : "font-bold text-red-300"}>
-                        {dnsStatuses[domain.id].error
-                          ? dnsStatuses[domain.id].error
-                          : dnsStatuses[domain.id].pointsToServer
-                            ? "DNS points to this platform."
-                            : dnsStatuses[domain.id].resolves
-                              ? "DNS resolves, but not to the configured platform target."
-                              : "DNS does not resolve yet."}
-                      </p>
-                      <p className="truncate font-mono">A: {dnsStatuses[domain.id].aRecords.join(", ") || "none"}</p>
-                      <p className="truncate font-mono">CNAME: {dnsStatuses[domain.id].cnameRecords.join(", ") || "none"}</p>
-                      <p className="truncate font-mono">
-                        Expected: {dnsStatuses[domain.id].expectedA ?? dnsStatuses[domain.id].expectedCname ?? "set PUBLIC_SERVER_IP"}
-                      </p>
-                    </div>
-                  ) : null}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2 lg:justify-end">
-                  <span className="w-fit rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700">
-                    {domain.status}
-                  </span>
-                  <span className="w-fit rounded-full bg-slate-50 px-3 py-1 text-xs font-semibold text-slate-600">
-                    {(domain.assignedUsers?.length ?? 0) > 1 ? "Reused" : (domain.assignedUsers?.length ?? 0) === 1 ? "Assigned" : "Open"}
-                  </span>
-                  <Button
-                    type="button"
-                    className="h-8 bg-cyan-600 px-3 hover:bg-cyan-500"
-                    disabled={checkingDnsDomainId === domain.id}
-                    onClick={() => void handleCheckDomainDns(domain)}
-                  >
-                    {checkingDnsDomainId === domain.id ? "Checking" : "Check DNS"}
-                  </Button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
+      <AdminDomainPool
+        domains={globalDomains}
+        onDomainsChanged={async () => {
+          await Promise.all([fetchGlobalDomains(), fetchUsers(), fetchManagedLinks()]);
+        }}
+      />
 
       <Card id="workspaces">
         <CardHeader className="bg-amber-500/10">
