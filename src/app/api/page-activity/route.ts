@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
-import { enqueueAnalyticsEvent } from "@/lib/analytics-queue";
-import { checkFormSubmissionAllowed } from "@/lib/form-submission-guard";
+import { persistAnalyticsEvent } from "@/lib/analytics-queue";
+import { checkFormSubmissionAllowed, releaseFormSubmissionReservation } from "@/lib/form-submission-guard";
 import { resolvePublicLinkMetadata } from "@/lib/public-link";
 import { getRequestIp, normalizeHost, parseUserAgent } from "@/lib/request-insights";
 import { evaluateTrafficQuality } from "@/lib/traffic-quality";
@@ -36,7 +36,7 @@ export async function POST(req: Request) {
 
   if (!submissionGuard.allowed) {
     return corsJson(
-      { error: "A form was already submitted from this IP recently.", recorded: false, reason: "duplicate_ip" },
+      { error: "This IP reached the form submission limit for this link.", recorded: false, reason: "ip_submission_limit" },
       {
         status: 429,
         headers: { "Retry-After": String(submissionGuard.retryAfterSeconds) },
@@ -54,7 +54,7 @@ export async function POST(req: Request) {
   });
 
   try {
-    await enqueueAnalyticsEvent({
+    await persistAnalyticsEvent({
       kind: "page_activity",
       linkId: link.linkId,
       host,
@@ -73,6 +73,8 @@ export async function POST(req: Request) {
   } catch (error) {
     console.error("page-activity record failed", error);
     return corsJson({ error: "Unable to record activity." }, { status: 500 });
+  } finally {
+    await releaseFormSubmissionReservation(submissionGuard.reservation);
   }
 
   if (process.env.ANALYTICS_DEBUG === "true") {

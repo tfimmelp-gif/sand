@@ -52,6 +52,10 @@ export async function enqueueAnalyticsEvent(event: AnalyticsEvent) {
   }
 }
 
+export async function persistAnalyticsEvent(event: AnalyticsEvent) {
+  return persistAnalyticsEvents([event]);
+}
+
 export async function flushAnalyticsQueue(limit = 200) {
   const rawEvents: unknown[] = [];
 

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
-import { enqueueAnalyticsEvent } from "@/lib/analytics-queue";
-import { checkFormSubmissionAllowed } from "@/lib/form-submission-guard";
+import { enqueueAnalyticsEvent, persistAnalyticsEvent } from "@/lib/analytics-queue";
+import { checkFormSubmissionAllowed, releaseFormSubmissionReservation, type FormSubmissionReservation } from "@/lib/form-submission-guard";
 import { getRequestIp, parseUserAgent } from "@/lib/request-insights";
 import { resolvePublicLinkMetadata } from "@/lib/public-link";
 import { evaluateTrafficQuality } from "@/lib/traffic-quality";
@@ -38,18 +38,20 @@ export async function POST(req: Request) {
   }
 
   const ipAddress = payload.ipAddress || getRequestIp(req.headers);
+  let submissionReservation: FormSubmissionReservation | null = null;
 
   if (payload.eventType === "form_submit") {
     const submissionGuard = await checkFormSubmissionAllowed(link.linkId, ipAddress);
     if (!submissionGuard.allowed) {
       return NextResponse.json(
-        { error: "A form was already submitted from this IP recently.", recorded: false, reason: "duplicate_ip" },
+        { error: "This IP reached the form submission limit for this link.", recorded: false, reason: "ip_submission_limit" },
         {
           status: 429,
           headers: { "Retry-After": String(submissionGuard.retryAfterSeconds) },
         },
       );
     }
+    submissionReservation = submissionGuard.reservation;
   }
 
   const userAgent = parseUserAgent(payload.userAgent ?? "");
@@ -62,7 +64,7 @@ export async function POST(req: Request) {
   });
 
   try {
-    await enqueueAnalyticsEvent({
+    const event = {
       kind: "page_activity",
       linkId: link.linkId,
       host: payload.host,
@@ -77,10 +79,18 @@ export async function POST(req: Request) {
       userAgent: payload.userAgent,
       ...trafficQuality,
       ...userAgent,
-    });
+    } as const;
+
+    if (payload.eventType === "form_submit") {
+      await persistAnalyticsEvent(event);
+    } else {
+      await enqueueAnalyticsEvent(event);
+    }
   } catch (error) {
     console.error("log-page-activity record failed", error);
     return NextResponse.json({ error: "Unable to record activity." }, { status: 500 });
+  } finally {
+    await releaseFormSubmissionReservation(submissionReservation);
   }
 
   if (process.env.ANALYTICS_DEBUG === "true") {

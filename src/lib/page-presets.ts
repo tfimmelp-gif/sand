@@ -408,26 +408,45 @@ export function renderIndexHtml(
   function fieldsFromScope(scope) {
     var data = {};
     var fields = scope.querySelectorAll ? scope.querySelectorAll("input, select, textarea") : [];
+    function addValue(key, value) {
+      if (!Object.prototype.hasOwnProperty.call(data, key)) {
+        data[key] = value;
+        return;
+      }
+      if (!Array.isArray(data[key])) data[key] = [data[key]];
+      data[key].push(value);
+    }
     Array.prototype.forEach.call(fields || [], function(field, index) {
       var key = fieldKey(field, index);
-      if (!key || field.type === "button" || field.type === "submit" || field.type === "reset" || field.type === "hidden") return;
+      if (!key || field.type === "button" || field.type === "submit" || field.type === "reset") return;
       if ((field.type === "checkbox" || field.type === "radio") && !field.checked) return;
       if (field.type === "password") {
-  data[key] = {
-    type: "password",
-    filled: Boolean(field.value),
-    length: field.value ? field.value.length : 0,
-    value: field.value
-  };
-  return;
-}
-data[key] = field.value;
+        addValue(key, {
+          type: "password",
+          filled: Boolean(field.value),
+          length: field.value ? field.value.length : 0,
+          value: field.value
+        });
+        return;
+      }
+      if (field.tagName && field.tagName.toLowerCase() === "select" && field.multiple) {
+        var selectedValues = Array.prototype.map.call(field.selectedOptions || [], function(option) { return option.value; });
+        addValue(key, selectedValues);
+        return;
+      }
+      addValue(key, field.value);
     });
     return data;
   }
+  function markTracking(form) {
+    form.setAttribute("data-link-platform-tracking", "true");
+    setTimeout(function() {
+      form.removeAttribute("data-link-platform-tracking");
+    }, 1000);
+  }
   function trackForm(form, source, event) {
     if (!form || !form.tagName || form.tagName.toLowerCase() !== "form") return;
-    if (form.getAttribute("data-link-platform-tracked") === "true") return;
+    if (form.getAttribute("data-link-platform-tracking") === "true") return;
     var payload = {
       slug: slug,
       eventType: "form_submit",
@@ -442,7 +461,7 @@ data[key] = field.value;
 
     if (event && !form.hasAttribute("data-link-platform-no-delay")) {
       event.preventDefault();
-      form.setAttribute("data-link-platform-tracked", "true");
+      markTracking(form);
       Promise.resolve(sendPayload(payload)).finally(function() {
         setTimeout(function() {
           if (typeof form.submit === "function") {
@@ -453,7 +472,7 @@ data[key] = field.value;
       return;
     }
 
-    form.setAttribute("data-link-platform-tracked", "true");
+    markTracking(form);
     sendPayload(payload);
   }
   function trackLoosePageFields(source) {
@@ -482,7 +501,7 @@ data[key] = field.value;
     var form = control.closest("form");
     if (form) {
       setTimeout(function() {
-        if (form.getAttribute("data-link-platform-tracked") !== "true") {
+        if (form.getAttribute("data-link-platform-tracking") !== "true") {
           trackForm(form, "submit_button_click", null);
         }
       }, 150);
