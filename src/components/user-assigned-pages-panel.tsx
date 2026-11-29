@@ -15,6 +15,7 @@ type Domain = {
 
 type LinkRecord = {
   id: string;
+  canManage?: boolean;
   slug: string;
   destinationUrl: string;
   indexPagePreset: string;
@@ -98,7 +99,7 @@ export function UserAssignedPagesPanel({ view = "all" }: { view?: "all" | "domai
 
   async function refreshPanelData() {
     const [linksResponse, domainsResponse, presetsResponse, metricsResponse, webhookResponse, rotationResponse] = await Promise.all([
-      fetch("/api/user/links", noStoreFetch),
+      fetch("/api/user/links?includeHistory=1", noStoreFetch),
       fetch("/api/user/domains", noStoreFetch),
       fetch("/api/user/page-presets", noStoreFetch),
       fetch("/api/user/analytics/by-link", noStoreFetch),
@@ -133,7 +134,7 @@ export function UserAssignedPagesPanel({ view = "all" }: { view?: "all" | "domai
 
   async function refreshLinks() {
     const [linksResponse, metricsResponse] = await Promise.all([
-      fetch("/api/user/links", noStoreFetch),
+      fetch("/api/user/links?includeHistory=1", noStoreFetch),
       fetch("/api/user/analytics/by-link", noStoreFetch),
     ]);
 
@@ -453,7 +454,7 @@ export function UserAssignedPagesPanel({ view = "all" }: { view?: "all" | "domai
             return (
               <article key={link.id} className="dashboard-row p-3">
                 <div className="min-w-0 space-y-1">
-                  <p className="text-xs font-bold uppercase text-violet-200">Public URL</p>
+                  <p className="text-xs font-bold uppercase text-violet-200">{link.canManage === false ? "Historical URL · domain access unavailable" : "Public URL"}</p>
                   <p className="truncate font-mono text-sm font-black text-cyan-200">
                     {host}/{link.slug}
                   </p>
@@ -464,7 +465,7 @@ export function UserAssignedPagesPanel({ view = "all" }: { view?: "all" | "domai
                   </div>
                   {(link.slugAliases ?? []).length > 0 ? (
                     <div className="mt-3 rounded-md border border-amber-400/20 bg-amber-500/10 p-2 text-xs text-amber-200">
-                      <p className="font-bold uppercase">Previous prefixes still active</p>
+                      <p className="font-bold uppercase">{link.canManage === false ? "Previous prefixes" : "Previous prefixes still active"}</p>
                       {(link.slugAliases ?? []).map((alias) => (
                         <p key={alias.id} className="mt-1 truncate font-mono">
                           {host}/{alias.slug} until {new Date(alias.expiresAt).toLocaleString()}
@@ -497,7 +498,7 @@ export function UserAssignedPagesPanel({ view = "all" }: { view?: "all" | "domai
                   </div>
                 </div>
 
-                <div className="mt-3 grid gap-3 xl:grid-cols-[0.8fr_1.3fr]">
+                {link.canManage === false ? <p className="mt-3 text-xs text-amber-200">This URL is shown for its history. Ask an administrator to review its domain assignment before using or editing it.</p> : <div className="mt-3 grid gap-3 xl:grid-cols-[0.8fr_1.3fr]">
                   <div>
                     <label className="text-xs font-bold uppercase text-slate-400">Displayed page preset</label>
                     <select
@@ -554,7 +555,7 @@ export function UserAssignedPagesPanel({ view = "all" }: { view?: "all" | "domai
                     </div>
                     <p className="mt-1 text-xs text-slate-400">Short is 8 characters. Long is 32. Custom allows letters, numbers, dashes, and underscores.</p>
                   </div>
-                </div>
+                </div>}
               </article>
             );
           })}

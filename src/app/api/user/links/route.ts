@@ -8,9 +8,9 @@ import { isValidSlug, validateDestinationUrl } from "@/lib/links";
 import { noStoreJson } from "@/lib/no-store";
 import { ensureDefaultPagePresets } from "@/lib/page-presets";
 import { prisma } from "@/lib/prisma";
-import { getTenantAccess, linkAccessWhere } from "@/lib/tenant-access";
+import { getTenantAccess, linkAccessWhere, tenantHistoryLinkWhere } from "@/lib/tenant-access";
 
-export async function GET() {
+export async function GET(req: Request) {
   const session = await getServerSession(authOptions);
 
   if (!session) {
@@ -23,11 +23,9 @@ export async function GET() {
     return noStoreJson({ error: access.reason }, { status: 403 });
   }
 
+  const includeHistory = new URL(req.url).searchParams.get("includeHistory") === "1";
   const links = await prisma.link.findMany({
-    where: {
-      userId: session.user.id,
-      ...linkAccessWhere(session.user.id),
-    },
+    where: includeHistory ? tenantHistoryLinkWhere(session.user.id) : { userId: session.user.id, ...linkAccessWhere(session.user.id) },
     orderBy: { createdAt: "desc" },
     include: {
       domain: {
@@ -57,7 +55,14 @@ export async function GET() {
     },
   });
 
-  return noStoreJson(links);
+  if (!includeHistory) return noStoreJson(links);
+
+  const manageable = await prisma.link.findMany({
+    where: { userId: session.user.id, ...linkAccessWhere(session.user.id) },
+    select: { id: true },
+  });
+  const manageableIds = new Set(manageable.map((link) => link.id));
+  return noStoreJson(links.map((link) => ({ ...link, canManage: manageableIds.has(link.id) })));
 }
 
 export async function POST(req: Request) {

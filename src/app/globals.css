@@ -973,6 +973,10 @@ a {
   }
 }
 
+.admin-console:not(.tenant-console) .app-sidebar { display: flex; flex-direction: column; }
+.admin-console:not(.tenant-console) .app-sidebar-actions { margin-top: auto; padding-top: 1.5rem; }
+.admin-console:not(.tenant-console) .app-sidebar-actions button { width: 100%; justify-content: flex-start; }
+@media (max-width: 900px) { .admin-console:not(.tenant-console) .app-sidebar-actions { margin-top: 1rem; padding-top: 0; } }
 .tenant-console .app-sidebar { display: flex; flex-direction: column; }
 .tenant-console .app-sidebar-actions { margin-top: auto; padding-top: 1.5rem; }
 .tenant-console .app-sidebar-actions button { width: 100%; justify-content: flex-start; }
