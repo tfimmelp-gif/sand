@@ -5,7 +5,7 @@ import { flushAnalyticsQueue } from "@/lib/analytics-queue";
 import { authOptions } from "@/lib/auth";
 import { noStoreJson } from "@/lib/no-store";
 import { prisma } from "@/lib/prisma";
-import { getTenantAccess, linkAccessWhere } from "@/lib/tenant-access";
+import { getTenantAccess, tenantHistoryLinkWhere } from "@/lib/tenant-access";
 
 export async function GET() {
   const session = await getServerSession(authOptions);
@@ -27,8 +27,7 @@ export async function GET() {
     where: {
       timestamp: { gte: since },
       link: {
-        userId: session.user.id,
-        ...linkAccessWhere(session.user.id),
+        ...tenantHistoryLinkWhere(session.user.id),
       },
     },
     select: { timestamp: true },

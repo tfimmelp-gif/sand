@@ -5,7 +5,7 @@ import { flushAnalyticsQueue } from "@/lib/analytics-queue";
 import { authOptions } from "@/lib/auth";
 import { noStoreJson } from "@/lib/no-store";
 import { prisma } from "@/lib/prisma";
-import { getTenantAccess, linkAccessWhere } from "@/lib/tenant-access";
+import { getTenantAccess, linkAccessWhere, tenantHistoryLinkWhere } from "@/lib/tenant-access";
 
 function topCounts<T extends string>(values: T[]) {
   const counts = new Map<string, number>();
@@ -54,16 +54,14 @@ export async function GET() {
     prisma.linkMetricSummary.findMany({
       where: {
         link: {
-          userId: session.user.id,
-          ...linkAccessWhere(session.user.id),
+          ...tenantHistoryLinkWhere(session.user.id),
         },
       },
     }),
     prisma.clickLog.findMany({
       where: {
         link: {
-          userId: session.user.id,
-          ...linkAccessWhere(session.user.id),
+          ...tenantHistoryLinkWhere(session.user.id),
         },
       },
       select: {
@@ -79,8 +77,7 @@ export async function GET() {
     prisma.pageActivity.findMany({
       where: {
         link: {
-          userId: session.user.id,
-          ...linkAccessWhere(session.user.id),
+          ...tenantHistoryLinkWhere(session.user.id),
         },
       },
       select: {

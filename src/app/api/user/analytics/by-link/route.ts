@@ -5,7 +5,7 @@ import { authOptions } from "@/lib/auth";
 import { flushAnalyticsQueue } from "@/lib/analytics-queue";
 import { noStoreJson } from "@/lib/no-store";
 import { prisma } from "@/lib/prisma";
-import { getTenantAccess, linkAccessWhere } from "@/lib/tenant-access";
+import { getTenantAccess, tenantHistoryLinkWhere } from "@/lib/tenant-access";
 
 type LinkMetric = {
   linkId: string;
@@ -35,8 +35,7 @@ export async function GET() {
 
   const links = await prisma.link.findMany({
     where: {
-      userId: session.user.id,
-      ...linkAccessWhere(session.user.id),
+      ...tenantHistoryLinkWhere(session.user.id),
     },
     select: {
       id: true,

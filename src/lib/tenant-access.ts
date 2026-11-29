@@ -23,6 +23,22 @@ export function linkAccessWhere(userId: string, now = new Date()) {
   };
 }
 
+// History remains visible to its owner when a link's former domain is unassigned.
+// This must not be used to authorize link edits, rotation, or public routing.
+export function tenantHistoryLinkWhere(userId: string, now = new Date()) {
+  return {
+    userId,
+    status: "ACTIVE" as const,
+    OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+    user: {
+      AND: [
+        tenantAccessWhere(now),
+        { domainAssignments: { some: { OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] } } },
+      ],
+    },
+  };
+}
+
 export function publicLinkAccessWhere(host: string, now = new Date()) {
   return {
     status: "ACTIVE" as const,

@@ -9,7 +9,7 @@ import { UserAssignedPagesPanel } from "@/components/user-assigned-pages-panel";
 import { flushAnalyticsQueue } from "@/lib/analytics-queue";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { getTenantAccess, linkAccessWhere } from "@/lib/tenant-access";
+import { getTenantAccess, tenantHistoryLinkWhere } from "@/lib/tenant-access";
 import { qualityLabel } from "@/lib/traffic-quality";
 
 export const dynamic = "force-dynamic";
@@ -114,19 +114,19 @@ export async function DashboardContent({ view = "overview" }: { view?: "overview
     recentFormSubmissions,
     subscription,
   ] = await Promise.all([
-    prisma.link.count({ where: { userId: session.user.id, ...linkAccessWhere(session.user.id) } }),
+    prisma.link.count({ where: tenantHistoryLinkWhere(session.user.id) }),
     prisma.tenantDomainAssignment.count({ where: { userId: session.user.id, domain: { status: "ACTIVE" }, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] } }),
-    prisma.clickLog.count({ where: { link: { userId: session.user.id, ...linkAccessWhere(session.user.id) } } }),
-    prisma.pageActivity.count({ where: { eventType: "page_view", link: { userId: session.user.id, ...linkAccessWhere(session.user.id) } } }),
-    prisma.pageActivity.count({ where: { eventType: "form_submit", link: { userId: session.user.id, ...linkAccessWhere(session.user.id) } } }),
+    prisma.clickLog.count({ where: { link: tenantHistoryLinkWhere(session.user.id) } }),
+    prisma.pageActivity.count({ where: { eventType: "page_view", link: tenantHistoryLinkWhere(session.user.id) } }),
+    prisma.pageActivity.count({ where: { eventType: "form_submit", link: tenantHistoryLinkWhere(session.user.id) } }),
     view === "overview" ? prisma.link.findMany({
-      where: { userId: session.user.id, ...linkAccessWhere(session.user.id) },
+      where: tenantHistoryLinkWhere(session.user.id),
       orderBy: { createdAt: "desc" },
       take: 5,
       include: { domain: { select: { hostString: true, status: true } } },
     }) : Promise.resolve([]),
     view === "activity" || view === "overview" ? prisma.pageActivity.findMany({
-      where: { link: { userId: session.user.id, ...linkAccessWhere(session.user.id) } },
+      where: { link: tenantHistoryLinkWhere(session.user.id) },
       orderBy: { timestamp: "desc" },
       take: view === "overview" ? 5 : 8,
       include: {
@@ -141,7 +141,7 @@ export async function DashboardContent({ view = "overview" }: { view?: "overview
     view === "submissions" ? prisma.pageActivity.findMany({
       where: {
         eventType: "form_submit",
-        link: { userId: session.user.id, ...linkAccessWhere(session.user.id) },
+        link: tenantHistoryLinkWhere(session.user.id),
       },
       orderBy: { timestamp: "desc" },
       include: {
