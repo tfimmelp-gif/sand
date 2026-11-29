@@ -23,21 +23,17 @@ export async function GET() {
       status: true,
       isGlobal: true,
       createdAt: true,
+      dnsCheck: { select: { result: true } },
       _count: {
         select: {
           links: true,
         },
       },
-      assignedUsers: {
-        select: {
-          id: true,
-          email: true,
-        },
-      },
+      tenantAssignments: { select: { expiresAt: true, user: { select: { id: true, email: true } } } },
     },
   });
 
-  return noStoreJson(domains);
+  return noStoreJson(domains.map(({ tenantAssignments, ...domain }) => ({ ...domain, assignedUsers: tenantAssignments.map((assignment) => ({ ...assignment.user, expiresAt: assignment.expiresAt })) })));
 }
 
 export async function POST(req: Request) {
@@ -73,6 +69,7 @@ export async function POST(req: Request) {
       },
     });
 
+    await prisma.adminSecurityEvent.create({ data: { userId: session.user.id, target: domain.hostString, event: "DOMAIN_ADDED" } }).catch(() => undefined);
     return NextResponse.json(domain, { status: 201 });
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {

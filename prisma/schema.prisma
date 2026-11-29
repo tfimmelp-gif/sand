@@ -50,10 +50,20 @@ model User {
   createdAt        DateTime @default(now())
   links            Link[]
   domains          Domain[]
+  domainAssignments TenantDomainAssignment[]
+  recoveryCodes AuthRecoveryCode[]
 
   @@index([assignedDomainExpiresAt])
   @@index([tenantAccessExpiresAt])
   @@index([autoRotationEnabled, nextAutoRotationAt])
+}
+
+model AuthRecoveryCode {
+  id String @id @default(uuid())
+  userId String
+  hash String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@unique([userId, hash])
 }
 
 model Domain {
@@ -67,6 +77,70 @@ model Domain {
   links      Link[]
   linkSlugAliases LinkSlugAlias[]
   assignedUsers User[] @relation("AssignedDomain")
+  tenantAssignments TenantDomainAssignment[]
+  dnsCheck DomainDnsCheck?
+}
+
+model DomainDnsCheck {
+  domainId String @id
+  domain Domain @relation(fields: [domainId], references: [id], onDelete: Cascade)
+  state String
+  lastDecisiveState String?
+  result Json
+  checkedAt DateTime
+  @@index([checkedAt])
+}
+
+model AdminSecurityEvent {
+  id String @id @default(uuid())
+  userId String?
+  event String
+  target String?
+  createdAt DateTime @default(now())
+  @@index([createdAt])
+}
+
+model AdminSession {
+  id String @id
+  userId String
+  createdAt DateTime @default(now())
+  lastSeenAt DateTime @default(now())
+  expiresAt DateTime
+  revokedAt DateTime?
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+}
+
+model LoginAttemptBucket {
+  key String @id
+  count Int
+  resetAt DateTime
+  @@index([resetAt])
+}
+
+model DomainHealthAlert {
+  id String @id @default(uuid())
+  domainId String
+  hostString String
+  fromState String
+  toState String
+  createdAt DateTime @default(now())
+  acknowledgedAt DateTime?
+  @@index([createdAt])
+  @@index([acknowledgedAt])
+}
+
+model TenantDomainAssignment {
+  userId String
+  domainId String
+  expiresAt DateTime?
+  createdAt DateTime @default(now())
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  domain Domain @relation(fields: [domainId], references: [id], onDelete: Cascade)
+
+  @@id([userId, domainId])
+  @@index([domainId])
+  @@index([expiresAt])
 }
 
 model Link {

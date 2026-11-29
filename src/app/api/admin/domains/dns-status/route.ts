@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
-import { checkDomainDns } from "@/lib/domain-dns";
+import { checkAndSaveDomainDns } from "@/lib/domain-monitor";
 import { noStoreJson } from "@/lib/no-store";
 import { prisma } from "@/lib/prisma";
 
@@ -24,12 +24,12 @@ export async function GET(request: Request) {
 
   const domain = await prisma.domain.findFirst({
     where: { id: domainId, isGlobal: true },
-    select: { hostString: true },
+    select: { id: true, hostString: true },
   });
 
   if (!domain) {
     return noStoreJson({ error: "Global domain not found." }, { status: 404 });
   }
 
-  return noStoreJson(await checkDomainDns(domain.hostString));
+  return noStoreJson(await checkAndSaveDomainDns(domain));
 }

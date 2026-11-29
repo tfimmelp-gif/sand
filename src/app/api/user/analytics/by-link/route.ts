@@ -36,7 +36,7 @@ export async function GET() {
   const links = await prisma.link.findMany({
     where: {
       userId: session.user.id,
-      ...linkAccessWhere(),
+      ...linkAccessWhere(session.user.id),
     },
     select: {
       id: true,

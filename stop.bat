@@ -1,0 +1,17 @@
+@echo off
+setlocal
+cd /d "%~dp0"
+where node >nul 2>&1
+if errorlevel 1 (
+  echo Node.js is not installed or is not available in PATH.
+  pause
+  exit /b 1
+)
+node scripts\local-server.cjs stop
+if errorlevel 1 (
+  echo.
+  echo SAND could not be stopped safely. See the message above.
+  pause
+  exit /b 1
+)
+pause

@@ -69,7 +69,7 @@ function asArray<T>(value: unknown): T[] {
 
 const noStoreFetch: RequestInit = { cache: "no-store" };
 
-export function UserAssignedPagesPanel() {
+export function UserAssignedPagesPanel({ view = "all" }: { view?: "all" | "domains" | "pages" | "settings" }) {
   const [links, setLinks] = useState<LinkRecord[]>([]);
   const [domains, setDomains] = useState<Domain[]>([]);
   const [presets, setPresets] = useState<PagePreset[]>([]);
@@ -296,25 +296,16 @@ export function UserAssignedPagesPanel() {
 
   return (
     <div className="space-y-4">
-      <section className="grid gap-4 xl:grid-cols-2">
+      {view === "settings" && message ? <p role="status" className="rounded-md bg-sky-500/10 px-3 py-2 text-sm font-semibold text-sky-200">{message}</p> : null}
+      {(view === "all" || view === "domains") ? <section className="grid gap-4 xl:grid-cols-2">
         <Card>
           <CardHeader>
-            <CardTitle>Assigned Domain</CardTitle>
+            <CardTitle>Assigned Domains</CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="font-mono text-lg font-black text-white">
-              {assignedDomain ? assignedDomain.hostString : "No domain assigned yet"}
-            </p>
-            <div className="mt-4 flex flex-wrap gap-2 text-xs font-bold">
-              <span className="rounded-md bg-white/10 px-2 py-1 text-slate-200">
-                Status: {assignedDomain?.status ?? "Waiting"}
-              </span>
-              <span className="rounded-md bg-fuchsia-500/15 px-2 py-1 text-fuchsia-200">
-                Domain locked by admin
-              </span>
-            </div>
+            {domains.length ? <div className="space-y-2">{domains.map((domain) => <div key={domain.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-white/10 px-3 py-2"><span className="break-all font-mono font-bold">{domain.hostString}</span><span className="text-xs text-slate-300">{domain.status}</span></div>)}</div> : <p className="font-mono text-lg font-black text-white">No domain assigned yet</p>}
             <p className="mt-4 text-sm text-slate-300">
-              Your dashboard stays here. Public traffic uses this assigned domain plus the URL prefix you manage below.
+              Public traffic uses an assigned domain and the URL prefix you manage below.
             </p>
           </CardContent>
         </Card>
@@ -344,9 +335,9 @@ export function UserAssignedPagesPanel() {
             </p>
           </CardContent>
         </Card>
-      </section>
+      </section> : null}
 
-      <section className="grid gap-4">
+      {(view === "all" || view === "pages") ? <section className="grid gap-4">
         <Card>
           <CardHeader>
             <CardTitle>Admin Page Presets</CardTitle>
@@ -363,9 +354,16 @@ export function UserAssignedPagesPanel() {
             </div>
           </CardContent>
         </Card>
-      </section>
+      </section> : null}
 
-      <Card>
+      {(view === "all" || view === "settings") ? <><Card>
+        <CardHeader><CardTitle>Workspace Backup</CardTitle></CardHeader>
+        <CardContent>
+          <p className="text-sm text-slate-300">Download your links, domain assignments, visitor activity, submissions, and the files for pages used by your links.</p>
+          <a href="/api/user/backup" download className="mt-4 inline-flex items-center gap-2 rounded-md bg-cyan-600 px-4 py-2 text-sm font-semibold text-white hover:bg-cyan-500">↓ Download backup</a>
+          <p className="mt-3 text-xs text-slate-400">The JSON file can contain sensitive visitor and submission data. Store it securely. Credentials are excluded; restoring requires administrator assistance.</p>
+        </CardContent>
+      </Card><Card>
         <CardHeader>
           <CardTitle>Discord Form Webhook</CardTitle>
         </CardHeader>
@@ -437,9 +435,9 @@ export function UserAssignedPagesPanel() {
         <CardContent>
           <AuthenticatorSettingsPanel />
         </CardContent>
-      </Card>
+      </Card></> : null}
 
-      <Card>
+      {(view === "all" || view === "pages") ? <Card>
         <CardHeader>
           <CardTitle>Managed URLs</CardTitle>
         </CardHeader>
@@ -569,7 +567,7 @@ export function UserAssignedPagesPanel() {
           ) : null}
         </div>
       </CardContent>
-    </Card>
+    </Card> : null}
     </div>
   );
 }

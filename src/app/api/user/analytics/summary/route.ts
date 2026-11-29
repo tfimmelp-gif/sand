@@ -39,7 +39,7 @@ export async function GET() {
     prisma.link.findMany({
       where: {
         userId: session.user.id,
-        ...linkAccessWhere(),
+        ...linkAccessWhere(session.user.id),
       },
       select: {
         id: true,
@@ -55,7 +55,7 @@ export async function GET() {
       where: {
         link: {
           userId: session.user.id,
-          ...linkAccessWhere(),
+          ...linkAccessWhere(session.user.id),
         },
       },
     }),
@@ -63,7 +63,7 @@ export async function GET() {
       where: {
         link: {
           userId: session.user.id,
-          ...linkAccessWhere(),
+          ...linkAccessWhere(session.user.id),
         },
       },
       select: {
@@ -80,7 +80,7 @@ export async function GET() {
       where: {
         link: {
           userId: session.user.id,
-          ...linkAccessWhere(),
+          ...linkAccessWhere(session.user.id),
         },
       },
       select: {

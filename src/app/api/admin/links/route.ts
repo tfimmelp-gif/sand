@@ -7,7 +7,7 @@ import { activeSlugAliasExists } from "@/lib/link-aliases";
 import { primeLinkMetadataCache } from "@/lib/link-cache";
 import { isValidSlug, validateDestinationUrl } from "@/lib/links";
 import { noStoreJson } from "@/lib/no-store";
-import { ensureDefaultPagePresets, isPagePresetKey } from "@/lib/page-presets";
+import { ensureDefaultPagePresets } from "@/lib/page-presets";
 import { prisma } from "@/lib/prisma";
 
 export async function GET() {
@@ -74,7 +74,9 @@ export async function POST(req: Request) {
     expiresAt?: string | null;
     expiryBundle?: string | null;
   };
-  const selectedPreset = indexPagePreset && isPagePresetKey(indexPagePreset) ? indexPagePreset : "minimal";
+  await ensureDefaultPagePresets();
+  const selectedPreset = indexPagePreset || "minimal";
+  if (!(await prisma.linkPagePreset.findUnique({ where: { key: selectedPreset }, select: { key: true } }))) return noStoreJson({ error: "Preset not found." }, { status: 400 });
   const selectedRedirectSource = redirectSource === "PRESET_CONTROLLED" ? "PRESET_CONTROLLED" : "ADMIN_DESTINATION";
 
   if (!userId || !domainId || !slug || !isValidSlug(slug)) {
@@ -100,7 +102,7 @@ export async function POST(req: Request) {
         id: userId,
         role: "WORKSPACE_USER",
       },
-      select: { id: true, assignedDomainId: true },
+      select: { id: true },
     }),
     prisma.domain.findFirst({
       where: {
@@ -119,11 +121,8 @@ export async function POST(req: Request) {
     return noStoreJson({ error: "Domain is not available to this tenant." }, { status: 400 });
   }
 
-  if (!tenant.assignedDomainId) {
-    return noStoreJson({ error: "Assign an active domain to this tenant before creating links." }, { status: 400 });
-  }
-
-  if (tenant.assignedDomainId !== domain.id) {
+  const assignment = await prisma.tenantDomainAssignment.findFirst({ where: { userId: tenant.id, domainId: domain.id, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] } });
+  if (!assignment) {
     return noStoreJson({ error: "This tenant is assigned to a different domain." }, { status: 403 });
   }
 

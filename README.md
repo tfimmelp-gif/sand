@@ -4,6 +4,8 @@ Phase 1 initializes the database and environment structure for a Next.js, Prisma
 
 ## Setup
 
+On Windows, after installing dependencies and configuring the database, double-click `start.bat` to start the local development server at `http://localhost:3000`. Double-click `stop.bat` to stop the server started by that script. It does not stop unrelated Node processes or the database container. Logs are stored in `scripts/.runtime/server.log`. The scripts do not install packages, run migrations, or seed accounts.
+
 1. Copy `.env.example` to `.env`.
 2. Update `DATABASE_URL`, `SUPER_ADMIN_EMAIL`, and `SUPER_ADMIN_PASSWORD`.
 3. Install dependencies:

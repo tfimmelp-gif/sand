@@ -19,7 +19,7 @@ export async function DELETE(_request: Request, context: RouteContext) {
     select: {
       id: true,
       hostString: true,
-      _count: { select: { links: true, assignedUsers: true } },
+      _count: { select: { links: true, tenantAssignments: true } },
     },
   });
 
@@ -29,7 +29,7 @@ export async function DELETE(_request: Request, context: RouteContext) {
 
   const blockers: string[] = [];
   if (domain._count.links > 0) blockers.push(`${domain._count.links} link${domain._count.links === 1 ? "" : "s"}`);
-  if (domain._count.assignedUsers > 0) blockers.push(`${domain._count.assignedUsers} tenant assignment${domain._count.assignedUsers === 1 ? "" : "s"}`);
+  if (domain._count.tenantAssignments > 0) blockers.push(`${domain._count.tenantAssignments} tenant assignment${domain._count.tenantAssignments === 1 ? "" : "s"}`);
 
   if (blockers.length > 0) {
     return noStoreJson(
@@ -39,5 +39,6 @@ export async function DELETE(_request: Request, context: RouteContext) {
   }
 
   await prisma.domain.delete({ where: { id: domain.id } });
+  await prisma.adminSecurityEvent.create({ data: { userId: session.user.id, target: domain.hostString, event: "DOMAIN_DELETED" } }).catch(() => undefined);
   return noStoreJson({ ok: true, id: domain.id });
 }

@@ -10,3 +10,5 @@ coverage
 dev-server.log
 dev-server.err.log
 npm-debug.log*
+scripts/.runtime/
+backups/

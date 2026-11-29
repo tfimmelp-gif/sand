@@ -1,4 +1,4 @@
-import { getCachedLinkMetadata, primeLinkMetadataCache, type CachedLinkMetadata } from "@/lib/link-cache";
+import { primeLinkMetadataCache, type CachedLinkMetadata } from "@/lib/link-cache";
 import { prisma } from "@/lib/prisma";
 import { publicLinkAccessWhere } from "@/lib/tenant-access";
 
@@ -8,14 +8,8 @@ export function normalizePublicSlug(slug: string) {
     .replace(/\/+$/, "")
     .replace(/\/index\.html$/i, "");
 }
-
 export async function resolvePublicLinkMetadata(host: string, slug: string) {
   const normalizedSlug = normalizePublicSlug(slug);
-  const cached = await getCachedLinkMetadata(host, normalizedSlug).catch(() => null);
-
-  if (cached && isCachedLinkActive(cached)) {
-    return cached;
-  }
 
   let link = await prisma.link.findFirst({
     where: {
@@ -95,17 +89,4 @@ export async function resolvePublicLinkMetadata(host: string, slug: string) {
 
   await primeLinkMetadataCache(metadata).catch(() => undefined);
   return metadata;
-}
-
-function isCachedLinkActive(link: CachedLinkMetadata) {
-  if (link.status !== "ACTIVE") {
-    return false;
-  }
-
-  if (!link.expiresAt) {
-    return true;
-  }
-
-  const expiresAt = new Date(link.expiresAt);
-  return Number.isNaN(expiresAt.getTime()) || expiresAt.getTime() > Date.now();
 }

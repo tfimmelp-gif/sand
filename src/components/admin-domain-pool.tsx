@@ -1,9 +1,10 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { AdminIcon } from "@/components/admin-icon";
 import type { DomainDnsState, DomainDnsStatus } from "@/lib/domain-dns";
 
 export type AdminGlobalDomain = {
@@ -13,7 +14,8 @@ export type AdminGlobalDomain = {
   isGlobal: boolean;
   createdAt: string;
   _count?: { links: number };
-  assignedUsers?: Array<{ id: string; email: string }>;
+  assignedUsers?: Array<{ id: string; email: string; expiresAt?: string | null }>;
+  dnsCheck?: { result: DomainDnsStatus } | null;
 };
 
 type Filter = "ALL" | "OPEN" | "ASSIGNED" | "IN_USE" | "PASS" | "FAILING" | "UNCHECKED";
@@ -46,7 +48,7 @@ export function AdminDomainPool({
   domains: AdminGlobalDomain[];
   onDomainsChanged: () => Promise<void>;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(true);
   const [host, setHost] = useState("");
   const [message, setMessage] = useState("");
   const [isAdding, setIsAdding] = useState(false);
@@ -58,12 +60,39 @@ export function AdminDomainPool({
   const [checkProgress, setCheckProgress] = useState<{ done: number; total: number } | null>(null);
   const [deletingId, setDeletingId] = useState("");
   const [detailsId, setDetailsId] = useState("");
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [tlsStatuses, setTlsStatuses] = useState<Record<string, { status: string; message: string; validTo?: string }>>({});
+  const [tlsCheckingId, setTlsCheckingId] = useState("");
+
+  async function checkTls(domain: AdminGlobalDomain) {
+    setTlsCheckingId(domain.id);
+    try { const response = await fetch(`/api/admin/domains/tls-status?id=${encodeURIComponent(domain.id)}`, { cache: "no-store" }); const result = await response.json(); setTlsStatuses((current) => ({ ...current, [domain.id]: response.ok ? result : { status: "error", message: result.error ?? "Unable to check TLS." } })); } catch { setTlsStatuses((current) => ({ ...current, [domain.id]: { status: "error", message: "Unable to check TLS." } })); } finally { setTlsCheckingId(""); }
+  }
+
+  useEffect(() => {
+    setDnsStatuses((current) => {
+      const next = { ...current };
+      for (const domain of domains) {
+        const saved = domain.dnsCheck?.result;
+        if (saved && (!next[domain.id] || new Date(saved.checkedAt).getTime() > new Date(next[domain.id].checkedAt).getTime())) next[domain.id] = saved;
+      }
+      return next;
+    });
+  }, [domains]);
 
   const passingCount = Object.values(dnsStatuses).filter((result) => result.state === "PASS").length;
   const failingCount = Object.values(dnsStatuses).filter((result) =>
     result.state === "DNS_MISMATCH" || result.state === "NOT_RESOLVED" || result.state === "CHECK_ERROR",
   ).length;
   const assignedCount = domains.filter((domain) => (domain.assignedUsers?.length ?? 0) > 0).length;
+  const expiringAssignments = domains.reduce((total, domain) => total + (domain.assignedUsers ?? []).filter((user) => user.expiresAt && new Date(user.expiresAt).getTime() <= Date.now() + 7 * 86_400_000).length, 0);
+
+  function exportInventory() {
+    const cell = (value: string | number) => { const text = String(value).replace(/^[\t\r\n ]*[=+@-]/, "'$&"); return `"${text.replace(/"/g, '""')}"`; };
+    const lines = [["Domain", "Status", "DNS", "Last checked", "Links", "Assignments expiring in 7 days"], ...visibleDomains.map((domain) => [domain.hostString, domain.status, dnsStatuses[domain.id]?.state ?? "UNCHECKED", dnsStatuses[domain.id]?.checkedAt ?? "", domain._count?.links ?? 0, (domain.assignedUsers ?? []).filter((user) => user.expiresAt && new Date(user.expiresAt).getTime() <= Date.now() + 7 * 86_400_000).length])];
+    const blob = new Blob([lines.map((line) => line.map(cell).join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob); const link = document.createElement("a"); link.href = url; link.download = "domain-inventory.csv"; link.click(); URL.revokeObjectURL(url);
+  }
 
   const visibleDomains = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -138,22 +167,22 @@ export function AdminDomainPool({
     setCheckingIds((current) => current.filter((id) => id !== domain.id));
   }
 
-  async function checkAll() {
-    if (domains.length === 0 || checkProgress) return;
+  async function checkDomains(targets: AdminGlobalDomain[]) {
+    if (targets.length === 0 || checkProgress) return;
     let cursor = 0;
     let completed = 0;
-    setCheckProgress({ done: 0, total: domains.length });
+    setCheckProgress({ done: 0, total: targets.length });
 
     async function worker() {
-      while (cursor < domains.length) {
-        const domain = domains[cursor++];
+      while (cursor < targets.length) {
+        const domain = targets[cursor++];
         await checkDomain(domain);
         completed += 1;
-        setCheckProgress({ done: completed, total: domains.length });
+        setCheckProgress({ done: completed, total: targets.length });
       }
     }
 
-    await Promise.all(Array.from({ length: Math.min(3, domains.length) }, () => worker()));
+    await Promise.all(Array.from({ length: Math.min(3, targets.length) }, () => worker()));
     setCheckProgress(null);
   }
 
@@ -166,6 +195,7 @@ export function AdminDomainPool({
     setMessage("");
     const response = await fetch(`/api/admin/domains/${domain.id}`, { method: "DELETE" });
     if (response.ok) {
+      setSelectedIds((current) => current.filter((id) => id !== domain.id));
       setDnsStatuses((current) => {
         const next = { ...current };
         delete next[domain.id];
@@ -208,7 +238,8 @@ export function AdminDomainPool({
 
       {expanded ? (
         <CardContent id="domain-pool-content">
-          <form onSubmit={addDomain} className="grid gap-4 md:grid-cols-[1fr_auto] md:items-end">
+          <div className="admin-list-heading"><div><p className="admin-section-kicker">ADD TO YOUR POOL</p><h3>Register a domain</h3><p>Add a platform-owned domain to make it available for assignments.</p></div><span className="admin-title-icon"><AdminIcon name="plus" /></span></div>
+          <form onSubmit={addDomain} className="dashboard-subpanel admin-workflow grid gap-4 p-4 md:grid-cols-[1fr_auto] md:items-end">
             <label className="text-sm font-medium text-slate-700">
               Platform-Owned Domain
               <input value={host} onChange={(event) => setHost(event.target.value)} placeholder="go.yourplatform.com" className="mt-1 h-10 w-full rounded-md border border-slate-300 px-3 outline-none focus:border-slate-900" required />
@@ -217,12 +248,14 @@ export function AdminDomainPool({
           </form>
           {message ? <p className="mt-4 text-sm font-medium text-slate-600" role="status">{message}</p> : null}
 
-          <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="admin-list-heading mt-6"><div><p className="admin-section-kicker">DOMAIN HEALTH</p><h3>Pool at a glance</h3><p>Saved DNS results are refreshed by the worker and manual checks.</p></div></div>
+          <div className="admin-domain-stats mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {[
               ["Total", domains.length, "Registered domains"],
               ["Checked", Object.keys(dnsStatuses).length, `${domains.length - Object.keys(dnsStatuses).length} unchecked`],
               ["Passing", passingCount, "Pointing to platform"],
               ["Failing", failingCount, "DNS attention needed"],
+              ["Expiring", expiringAssignments, "Assignments expired or due within 7 days"],
             ].map(([label, value, detail]) => (
               <div key={String(label)} className="dashboard-subpanel p-3 shadow-none">
                 <p className="text-xs font-bold uppercase text-cyan-300">{label}</p>
@@ -232,7 +265,8 @@ export function AdminDomainPool({
             ))}
           </div>
 
-          <div className="mt-4 grid gap-3 md:grid-cols-[1fr_auto_auto_auto]">
+          <div className="admin-list-heading mt-6"><div><p className="admin-section-kicker">MANAGE DOMAINS</p><h3>Domain inventory</h3><p>Search, filter, and inspect domain assignments and DNS.</p></div><div className="flex items-center gap-2"><span className="admin-count">{visibleDomains.length} shown</span><Button type="button" onClick={exportInventory}>Export CSV</Button></div></div>
+          <div className="mt-4 grid gap-3 md:grid-cols-[1fr_auto_auto_auto_auto]">
             <input aria-label="Search domains" value={search} onChange={(event) => setSearch(event.target.value.toLowerCase())} placeholder="Search domains..." className="h-10 rounded-md border border-slate-300 px-3 text-sm outline-none focus:border-slate-900" />
             <select aria-label="Filter domains" value={filter} onChange={(event) => setFilter(event.target.value as Filter)} className="h-10 rounded-md border border-slate-300 px-3 text-sm">
               <option value="ALL">All domains</option><option value="OPEN">Open</option><option value="ASSIGNED">Assigned</option><option value="IN_USE">With links</option><option value="PASS">Passing</option><option value="FAILING">Failing</option><option value="UNCHECKED">Unchecked</option>
@@ -240,7 +274,8 @@ export function AdminDomainPool({
             <select aria-label="Sort domains" value={sort} onChange={(event) => setSort(event.target.value as Sort)} className="h-10 rounded-md border border-slate-300 px-3 text-sm">
               <option value="NEWEST">Newest</option><option value="HOST">Hostname</option><option value="LINKS">Most links</option><option value="DNS">DNS state</option>
             </select>
-            <Button type="button" className="bg-cyan-600 hover:bg-cyan-500" disabled={Boolean(checkProgress) || domains.length === 0} onClick={() => void checkAll()}>
+            <Button type="button" className="bg-slate-600 hover:bg-slate-500" disabled={Boolean(checkProgress) || selectedIds.length === 0} onClick={() => void checkDomains(domains.filter((domain) => selectedIds.includes(domain.id)))}>Check selected ({selectedIds.length})</Button>
+            <Button type="button" className="bg-cyan-600 hover:bg-cyan-500" disabled={Boolean(checkProgress) || domains.length === 0} onClick={() => void checkDomains(domains)}>
               {checkProgress ? `Checking ${checkProgress.done}/${checkProgress.total}` : "Check All"}
             </Button>
           </div>
@@ -257,8 +292,9 @@ export function AdminDomainPool({
                 <article key={domain.id} className="dashboard-row p-3">
                   <div className="grid gap-3 xl:grid-cols-[1.4fr_1fr_auto] xl:items-center">
                     <div className="min-w-0">
-                      <p className="truncate font-semibold text-slate-950">{domain.hostString}</p>
+                      <p className="truncate font-semibold text-slate-950"><input type="checkbox" aria-label={`Select ${domain.hostString}`} className="mr-2" checked={selectedIds.includes(domain.id)} onChange={(event) => setSelectedIds((current) => event.target.checked ? [...current, domain.id] : current.filter((id) => id !== domain.id))} /><span className={result?.state === "PASS" ? "mr-2 text-emerald-600" : result ? "mr-2 text-rose-600" : "mr-2 text-slate-500"} title={result ? stateLabels[result.state] : "DNS unchecked"} aria-label={result ? stateLabels[result.state] : "DNS unchecked"}>{result?.state === "PASS" ? "● ✓" : result ? "● !" : "● ?"}</span>{domain.hostString}</p>
                       <p className="text-sm text-slate-500">{linkCount} links · {assignmentLabel(domain)} · Added {new Date(domain.createdAt).toLocaleDateString()}</p>
+                      {result ? <p className="text-xs text-slate-500">Last DNS check: {new Date(result.checkedAt).toLocaleString()}</p> : null}
                     </div>
                     <div className="flex flex-wrap gap-2 text-xs font-semibold">
                       <span className="rounded-full bg-blue-50 px-3 py-1 text-blue-700">{domain.status}</span>
@@ -268,19 +304,22 @@ export function AdminDomainPool({
                     </div>
                     <div className="flex flex-wrap gap-2 xl:justify-end">
                       <Button type="button" className="h-8 bg-cyan-600 px-3 hover:bg-cyan-500" disabled={checkingIds.includes(domain.id)} onClick={() => void checkDomain(domain)}>{checkingIds.includes(domain.id) ? "Checking" : "Check DNS"}</Button>
+                      <Button type="button" className="h-8 bg-slate-600 px-3" disabled={Boolean(tlsCheckingId)} onClick={() => void checkTls(domain)}>{tlsCheckingId === domain.id ? "Checking TLS" : "Check TLS"}</Button>
                       {result ? <Button type="button" className="h-8 bg-slate-600 px-3 hover:bg-slate-500" onClick={() => setDetailsId(detailsId === domain.id ? "" : domain.id)}>{detailsId === domain.id ? "Hide DNS" : "DNS Details"}</Button> : null}
                       <Button type="button" title={blocked ? `Remove ${linkCount ? `${linkCount} links` : ""}${linkCount && assignmentCount ? " and " : ""}${assignmentCount ? `${assignmentCount} assignments` : ""} first` : `Delete ${domain.hostString}`} className="h-8 bg-red-600 px-3 hover:bg-red-500" disabled={blocked || deletingId === domain.id} onClick={() => void deleteDomain(domain)}>{deletingId === domain.id ? "Deleting" : "Delete"}</Button>
                     </div>
                   </div>
+                  {tlsStatuses[domain.id] ? <p role="status" className="mt-2 text-xs text-slate-500">HTTPS: {tlsStatuses[domain.id].message}{tlsStatuses[domain.id].validTo ? ` Expires ${new Date(tlsStatuses[domain.id].validTo!).toLocaleDateString()}.` : ""}</p> : null}
                   {result && detailsId === domain.id ? (
                     <div className="dashboard-subpanel mt-3 grid gap-3 p-3 text-xs shadow-none md:grid-cols-2">
-                      <div><p className="font-bold text-slate-800">Result</p><p className="mt-1 text-slate-600">{result.message}</p><p className="mt-1 text-slate-500">Recommended: {result.recommendedRecord}</p></div>
+                      <div><p className="font-bold text-slate-800">Result</p><p className="mt-1 text-slate-600">{result.message}</p><p className="mt-1 text-slate-500">Recommended: {result.recommendedRecord}</p>{([['A', result.expectedA], ['AAAA', result.expectedAaaa], ['CNAME', result.expectedCname]] as const).filter(([, value]) => value).map(([type, value]) => <div className="mt-2 flex flex-wrap items-center gap-2" key={type}><span className="font-mono">{type}: {value}</span><button type="button" className="rounded border px-2 py-1" onClick={() => { if (!navigator.clipboard) { setMessage("Copy unavailable. Select and copy the target manually."); return; } void navigator.clipboard.writeText(value ?? "").then(() => setMessage(`${type} target copied.`)).catch(() => setMessage("Copy failed. Select and copy the target manually.")); }}>Copy {type}</button></div>)}</div>
                       <div className="min-w-0 space-y-1 font-mono text-slate-600">
                         <p className="break-all">Expected A: {result.expectedA ?? "not configured"}</p><p className="break-all">Expected AAAA: {result.expectedAaaa ?? "not configured"}</p><p className="break-all">Expected CNAME: {result.expectedCname ?? "not configured"}</p>
                         <p className="break-all">Actual A: {result.aRecords.join(", ") || "none"}</p><p className="break-all">Actual AAAA: {result.aaaaRecords.join(", ") || "none"}</p><p className="break-all">Actual CNAME: {result.cnameRecords.join(", ") || "none"}</p>
                       </div>
                     </div>
                   ) : null}
+                  {(domain.assignedUsers?.length ?? 0) > 0 ? <details className="mt-3 text-sm"><summary className="cursor-pointer font-semibold text-slate-500">Assigned tenants ({domain.assignedUsers?.length})</summary><ul className="mt-2 space-y-1">{domain.assignedUsers?.map((user) => <li key={user.id} className="break-all text-xs text-slate-500">{user.email} · {user.expiresAt ? `Expires ${new Date(user.expiresAt).toLocaleDateString()}` : "No expiry"}</li>)}</ul></details> : null}
                 </article>
               );
             })}

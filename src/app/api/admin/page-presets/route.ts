@@ -3,7 +3,7 @@ import { getServerSession } from "next-auth";
 
 import { authOptions } from "@/lib/auth";
 import { noStoreJson } from "@/lib/no-store";
-import { ensureDefaultPagePresets, isPagePresetKey } from "@/lib/page-presets";
+import { ensureDefaultPagePresets } from "@/lib/page-presets";
 import { extractPresetZip } from "@/lib/preset-package";
 import { prisma } from "@/lib/prisma";
 
@@ -50,7 +50,7 @@ export async function PUT(req: Request) {
     }>;
   };
 
-  if (!key || !isPagePresetKey(key) || !name || !description || !htmlContent) {
+  if (!key || !(await prisma.linkPagePreset.findUnique({ where: { key }, select: { key: true } })) || !name || !description || !htmlContent) {
     return NextResponse.json({ error: "Preset key, name, description, and HTML content are required." }, { status: 400 });
   }
 
@@ -101,13 +101,27 @@ export async function POST(req: Request) {
 
   await ensureDefaultPagePresets();
 
+  if (req.headers.get("content-type")?.includes("application/json")) {
+    const { key, name, description } = await req.json() as { key?: string; name?: string; description?: string };
+    if (!key || !/^[a-z0-9][a-z0-9-]{1,47}$/.test(key) || !name?.trim() || !description?.trim()) {
+      return NextResponse.json({ error: "Enter a name, description, and lowercase key (letters, numbers, and hyphens)." }, { status: 400 });
+    }
+    if (await prisma.linkPagePreset.findUnique({ where: { key } })) return NextResponse.json({ error: "Preset key already exists." }, { status: 409 });
+    const preset = await prisma.linkPagePreset.create({ data: {
+      key, name: name.trim(), description: description.trim(), folderPath: key,
+      htmlContent: '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="./styles.css"><title>Welcome</title></head><body><main><h1>Welcome</h1><p>Your page is ready to customize.</p><a href="{{destinationUrl}}">Continue</a></main></body></html>',
+      files: { create: { filePath: "styles.css", contentType: "text/css; charset=utf-8", content: 'body{font-family:Arial,sans-serif;background:#eef2ff;color:#172554;display:grid;place-items:center;min-height:100vh;margin:0}main{background:white;border-radius:16px;padding:40px;box-shadow:0 16px 40px #1e293b22}a{display:inline-block;background:#2563eb;color:white;padding:12px 20px;border-radius:8px;text-decoration:none}' } },
+    }, include: { files: true } });
+    return NextResponse.json(preset, { status: 201 });
+  }
+
   const formData = await req.formData();
   const key = String(formData.get("key") ?? "");
   const name = String(formData.get("name") ?? "");
   const description = String(formData.get("description") ?? "");
   const archive = formData.get("archive");
 
-  if (!key || !isPagePresetKey(key)) {
+  if (!key || !(await prisma.linkPagePreset.findUnique({ where: { key }, select: { key: true } }))) {
     return NextResponse.json({ error: "Choose one of the available presets." }, { status: 400 });
   }
 

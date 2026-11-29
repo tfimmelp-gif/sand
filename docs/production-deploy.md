@@ -123,3 +123,24 @@ Then:
 If Caddy accepts the domain and the app finds the link, the assigned preset `index.html` renders.
 
 The `worker` service calls `/api/internal/worker` every minute using `INTERNAL_API_SECRET`. It rotates tenant links that are due, flushes queued analytics into PostgreSQL, sends queued form submissions to tenant Discord webhooks, and removes expired old-prefix aliases.
+
+## Updating to multiple domains per tenant
+
+The migration creates `TenantDomainAssignment` and copies each existing tenant's assigned domain and expiry. The original columns remain for recovery, but new assignment changes do not stay synchronized with them. **An older app cannot safely read multi-domain changes.** Do not roll back to the old app after editing assignments without first restoring the pre-upgrade database backup and reconciling any changes made since it was taken.
+
+Before updating production, test the migration and rollback procedure on a restored copy of the database. Back up the production database and verify that the backup can be restored; do not run the seed script during an upgrade. Arrange a maintenance window and stop the app and worker before migration, so old and new versions cannot change assignments concurrently. For this repository's Compose deployment, after pulling the new code:
+
+```bash
+docker compose -f docker-compose.prod.yml --env-file .env.production stop app worker
+docker compose -f docker-compose.prod.yml --env-file .env.production build app migrate worker
+docker compose -f docker-compose.prod.yml --env-file .env.production run --rm migrate
+docker compose -f docker-compose.prod.yml --env-file .env.production up -d app worker caddy
+```
+
+Check the migration command's exit status and logs before starting the app. If it fails, leave the app and worker stopped and investigate; do not force-mark the migration as applied. After startup, check tenant access and existing public links, including aliases and shared domains. These commands do not perform a backup, and Git push alone does not deploy the VPS.
+
+## Admin security and domain monitoring
+
+The security migrations add database-backed login throttling and revocable administrator sessions. Admin sessions created before this update are invalidated and administrators must sign in again. New admin sessions expire after 12 hours. Existing authenticator users can generate recovery codes from the Security page after reauthenticating with their password and current authenticator code; replacing codes invalidates the old set.
+
+The worker checks batches of domains at roughly six-hour intervals and records DNS state transitions as in-app alerts. The worker must be running for scheduled checks; manual checks are also saved. Alert delivery is in the admin console only, not email or Discord. TLS checks connect to the configured matching public platform IP and may report unavailable for CNAME-only configurations without a matching `PUBLIC_SERVER_IP` or `PUBLIC_SERVER_IPV6`. A DNS pass and a TLS pass are separate checks.

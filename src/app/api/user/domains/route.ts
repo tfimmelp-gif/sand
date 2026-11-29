@@ -4,7 +4,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { normalizeHost, isValidHostname } from "@/lib/domains";
 import { noStoreJson } from "@/lib/no-store";
-import { getTenantAccess, assignedDomainAccessWhere } from "@/lib/tenant-access";
+import { getTenantAccess } from "@/lib/tenant-access";
 import { prisma } from "@/lib/prisma";
 
 export async function GET() {
@@ -20,30 +20,12 @@ export async function GET() {
     return NextResponse.json({ error: access.reason }, { status: 403 });
   }
 
-  const user = await prisma.user.findFirst({
-    where: {
-      id: session.user.id,
-      ...assignedDomainAccessWhere(),
-    },
-    select: {
-      assignedDomainExpiresAt: true,
-      assignedDomain: {
-        select: {
-          id: true,
-          hostString: true,
-          status: true,
-          isGlobal: true,
-          createdAt: true,
-        },
-      },
-    },
+  const assignments = await prisma.tenantDomainAssignment.findMany({
+    where: { userId: session.user.id, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }], domain: { status: "ACTIVE" } },
+    include: { domain: { select: { id: true, hostString: true, status: true, isGlobal: true, createdAt: true } } },
+    orderBy: { createdAt: "asc" },
   });
-
-  if (user?.assignedDomain) {
-    return noStoreJson([user.assignedDomain]);
-  }
-
-  return noStoreJson([]);
+  return noStoreJson(assignments.map(({ domain, expiresAt }) => ({ ...domain, assignmentExpiresAt: expiresAt })));
 }
 
 export async function POST(req: Request) {

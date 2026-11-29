@@ -5,6 +5,10 @@ type WindowRecord = {
 
 const memoryBuckets = new Map<string, WindowRecord>();
 
+export function clearRateLimit(key: string) {
+  memoryBuckets.delete(key);
+}
+
 export function checkRateLimit(key: string, limit: number, windowMs: number) {
   const now = Date.now();
   const current = memoryBuckets.get(key);

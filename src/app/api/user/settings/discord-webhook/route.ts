@@ -82,7 +82,7 @@ export async function POST(req: Request) {
     where: { id: session.user.id },
     select: {
       discordWebhookUrl: true,
-      assignedDomain: { select: { hostString: true } },
+      domainAssignments: { where: { domain: { status: "ACTIVE" }, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] }, take: 1, select: { domain: { select: { hostString: true } } } },
     },
   });
 
@@ -92,7 +92,7 @@ export async function POST(req: Request) {
 
   const delivery = await sendDiscordFormSubmission({
     webhookUrl: user.discordWebhookUrl,
-    host: user.assignedDomain?.hostString ?? "tenant-domain",
+    host: user.domainAssignments[0]?.domain.hostString ?? "tenant-domain",
     slug: "test-message",
     path: "/dashboard.html",
     ipAddress: "Test",

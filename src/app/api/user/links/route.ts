@@ -6,9 +6,9 @@ import { activeSlugAliasExists } from "@/lib/link-aliases";
 import { primeLinkMetadataCache } from "@/lib/link-cache";
 import { isValidSlug, validateDestinationUrl } from "@/lib/links";
 import { noStoreJson } from "@/lib/no-store";
-import { ensureDefaultPagePresets, isPagePresetKey } from "@/lib/page-presets";
+import { ensureDefaultPagePresets } from "@/lib/page-presets";
 import { prisma } from "@/lib/prisma";
-import { assignedDomainAccessWhere, getTenantAccess, linkAccessWhere } from "@/lib/tenant-access";
+import { getTenantAccess, linkAccessWhere } from "@/lib/tenant-access";
 
 export async function GET() {
   const session = await getServerSession(authOptions);
@@ -26,7 +26,7 @@ export async function GET() {
   const links = await prisma.link.findMany({
     where: {
       userId: session.user.id,
-      ...linkAccessWhere(),
+      ...linkAccessWhere(session.user.id),
     },
     orderBy: { createdAt: "desc" },
     include: {
@@ -80,7 +80,9 @@ export async function POST(req: Request) {
     indexPagePreset?: string;
   };
   const { slug, destinationUrl, domainId } = payload;
-  const indexPagePreset = payload.indexPagePreset && isPagePresetKey(payload.indexPagePreset) ? payload.indexPagePreset : "minimal";
+  await ensureDefaultPagePresets();
+  const indexPagePreset = payload.indexPagePreset || "minimal";
+  if (!(await prisma.linkPagePreset.findUnique({ where: { key: indexPagePreset }, select: { key: true } }))) return noStoreJson({ error: "Preset not found." }, { status: 400 });
 
   if (!slug || !destinationUrl || !domainId || !isValidSlug(slug)) {
     return noStoreJson({ error: "A valid domain, slug, and destination URL are required." }, { status: 400 });
@@ -94,21 +96,8 @@ export async function POST(req: Request) {
     return noStoreJson({ error: error instanceof Error ? error.message : "Invalid destination URL." }, { status: 400 });
   }
 
-  const tenant = await prisma.user.findFirst({
-    where: {
-      id: session.user.id,
-      ...assignedDomainAccessWhere(),
-    },
-    select: {
-      assignedDomainId: true,
-    },
-  });
-
-  if (!tenant?.assignedDomainId) {
-    return noStoreJson({ error: "No domain has been assigned to this workspace yet." }, { status: 400 });
-  }
-
-  if (tenant.assignedDomainId !== domainId) {
+  const assignment = await prisma.tenantDomainAssignment.findFirst({ where: { userId: session.user.id, domainId, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] } });
+  if (!assignment) {
     return noStoreJson({ error: "Links must use your assigned workspace domain." }, { status: 403 });
   }
 

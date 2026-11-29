@@ -3,7 +3,6 @@ import { getServerSession } from "next-auth";
 
 import { authOptions } from "@/lib/auth";
 import { primeLinkMetadataCache } from "@/lib/link-cache";
-import { isPagePresetKey } from "@/lib/page-presets";
 import { prisma } from "@/lib/prisma";
 
 type RouteContext = {
@@ -20,7 +19,7 @@ export async function PATCH(req: Request, context: RouteContext) {
   const { id } = await context.params;
   const { indexPagePreset } = (await req.json()) as { indexPagePreset?: string };
 
-  if (!indexPagePreset || !isPagePresetKey(indexPagePreset)) {
+  if (!indexPagePreset || !(await prisma.linkPagePreset.findUnique({ where: { key: indexPagePreset }, select: { key: true } }))) {
     return NextResponse.json({ error: "Choose one of the available page presets." }, { status: 400 });
   }
 

@@ -7,6 +7,7 @@ import { parseExpiryInput } from "@/lib/expiration";
 import { isValidRotationInterval, nextRotationDate } from "@/lib/link-rotation";
 import { noStoreJson } from "@/lib/no-store";
 import { prisma } from "@/lib/prisma";
+import { verifyTotp } from "@/lib/totp";
 
 export async function GET() {
   const session = await getServerSession(authOptions);
@@ -24,6 +25,7 @@ export async function GET() {
       createdAt: true,
       assignedDomainId: true,
       assignedDomainExpiresAt: true,
+      domainAssignments: { select: { domainId: true, expiresAt: true, domain: { select: { id: true, hostString: true, status: true } } } },
       tenantAccessActive: true,
       tenantAccessExpiresAt: true,
       autoRotationEnabled: true,
@@ -70,6 +72,8 @@ export async function PATCH(req: Request) {
     autoRotationIntervalHours,
     newPassword,
     clearAuthenticator,
+    adminPassword,
+    adminCode,
   } = (await req.json()) as {
     userId?: string;
     assignedDomainId?: string | null;
@@ -83,10 +87,16 @@ export async function PATCH(req: Request) {
     autoRotationIntervalHours?: number | null;
     newPassword?: string;
     clearAuthenticator?: boolean;
+    adminPassword?: string;
+    adminCode?: string;
   };
 
   if (!userId) {
     return NextResponse.json({ error: "Tenant user is required." }, { status: 400 });
+  }
+
+  if (assignedDomainId !== undefined || assignedDomainExpiresAt !== undefined || assignedDomainExpiryBundle !== undefined) {
+    return NextResponse.json({ error: "Use the tenant domain assignments endpoint." }, { status: 400 });
   }
 
   if (assignedDomainId) {
@@ -119,6 +129,8 @@ export async function PATCH(req: Request) {
   } = {};
 
   if (newPassword !== undefined) {
+    const admin = await prisma.user.findUnique({ where: { id: session.user.id }, select: { passwordHash: true, authenticatorEnabled: true, authenticatorSecret: true } });
+    if (!admin || !adminPassword || !(await bcrypt.compare(adminPassword, admin.passwordHash)) || (admin.authenticatorEnabled && !verifyTotp(adminCode, admin.authenticatorSecret))) return NextResponse.json({ error: "Admin reauthentication failed." }, { status: 403 });
     if (newPassword.length < 8) {
       return NextResponse.json({ error: "New password must be at least 8 characters." }, { status: 400 });
     }
@@ -201,6 +213,7 @@ export async function PATCH(req: Request) {
     },
   });
 
+  await prisma.adminSecurityEvent.create({ data: { userId: session.user.id, target: user.email, event: newPassword !== undefined ? "TENANT_PASSWORD_RESET" : "TENANT_UPDATED" } }).catch(() => undefined);
   if (newPassword !== undefined) {
     return NextResponse.json({
       ok: true,
@@ -246,6 +259,7 @@ export async function POST(req: Request) {
       },
     });
 
+    await prisma.adminSecurityEvent.create({ data: { userId: session.user.id, target: user.email, event: "TENANT_CREATED" } }).catch(() => undefined);
     return NextResponse.json(user, { status: 201 });
   } catch {
     return NextResponse.json({ error: "Failed payload processing" }, { status: 400 });

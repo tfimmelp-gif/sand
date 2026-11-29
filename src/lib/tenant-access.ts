@@ -10,24 +10,23 @@ export function tenantAccessWhere(now = new Date()) {
 
 export function assignedDomainAccessWhere(now = new Date()) {
   return {
-    assignedDomainId: { not: null },
-    OR: [{ assignedDomainExpiresAt: null }, { assignedDomainExpiresAt: { gt: now } }],
+    domainAssignments: { some: { OR: [{ expiresAt: null }, { expiresAt: { gt: now } }], domain: { status: "ACTIVE" as const } } },
   };
 }
 
-export function linkAccessWhere(now = new Date()) {
+export function linkAccessWhere(userId: string, now = new Date()) {
   return {
     status: "ACTIVE" as const,
     OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
-    user: {
-      AND: [tenantAccessWhere(now), assignedDomainAccessWhere(now)],
-    },
+    user: tenantAccessWhere(now),
+    domain: { status: "ACTIVE" as const, tenantAssignments: { some: { userId, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] } } },
   };
 }
 
 export function publicLinkAccessWhere(host: string, now = new Date()) {
   return {
-    ...linkAccessWhere(now),
+    status: "ACTIVE" as const,
+    OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
     domain: {
       hostString: host,
       status: "ACTIVE" as const,
@@ -35,12 +34,8 @@ export function publicLinkAccessWhere(host: string, now = new Date()) {
     user: {
       AND: [
         tenantAccessWhere(now),
-        assignedDomainAccessWhere(now),
         {
-          assignedDomain: {
-            hostString: host,
-            status: "ACTIVE" as const,
-          },
+          domainAssignments: { some: { domain: { hostString: host, status: "ACTIVE" as const }, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] } },
         },
       ],
     },

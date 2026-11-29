@@ -28,7 +28,7 @@ export async function GET() {
       timestamp: { gte: since },
       link: {
         userId: session.user.id,
-        ...linkAccessWhere(),
+        ...linkAccessWhere(session.user.id),
       },
     },
     select: { timestamp: true },

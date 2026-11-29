@@ -1,6 +1,11 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { usePathname } from "next/navigation";
+import { AdminIcon } from "@/components/admin-icon";
+import { AdminSecurityEvents } from "@/components/admin-security-events";
+import { AdminSessions } from "@/components/admin-sessions";
+import { DomainAlerts } from "@/components/domain-alerts";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -16,6 +21,7 @@ type AdminUser = {
   role: string;
   assignedDomainId?: string | null;
   assignedDomainExpiresAt?: string | null;
+  domainAssignments: Array<{ domainId: string; expiresAt: string | null; domain: { id: string; hostString: string; status: string } }>;
   tenantAccessActive: boolean;
   tenantAccessExpiresAt?: string | null;
   autoRotationEnabled: boolean;
@@ -120,6 +126,8 @@ export default function SuperAdminUsersPage() {
   const [savingTenantAccessUserId, setSavingTenantAccessUserId] = useState("");
   const [tenantAccessBundles, setTenantAccessBundles] = useState<Record<string, string>>({});
   const [tenantResetPasswords, setTenantResetPasswords] = useState<Record<string, string>>({});
+  const [adminResetPasswords, setAdminResetPasswords] = useState<Record<string, string>>({});
+  const [adminResetCodes, setAdminResetCodes] = useState<Record<string, string>>({});
   const [tenantResetMessages, setTenantResetMessages] = useState<Record<string, { type: "success" | "error"; text: string }>>({});
   const [tenantResetReveal, setTenantResetReveal] = useState<Record<string, boolean>>({});
   const [tenantResetClearAuthenticator, setTenantResetClearAuthenticator] = useState<Record<string, boolean>>({});
@@ -128,6 +136,7 @@ export default function SuperAdminUsersPage() {
     Record<string, { enabled: boolean; mode: "SHORT" | "LONG"; intervalHours: string }>
   >({});
   const [domainExpiryBundles, setDomainExpiryBundles] = useState<Record<string, string>>({});
+  const [domainChoices, setDomainChoices] = useState<Record<string, string>>({});
   const [linkExpiryBundles, setLinkExpiryBundles] = useState<Record<string, string>>({});
   const [linkEdits, setLinkEdits] = useState<Record<string, { destinationUrl: string; slug: string }>>({});
   const [savingLinkExpiryId, setSavingLinkExpiryId] = useState("");
@@ -136,14 +145,20 @@ export default function SuperAdminUsersPage() {
   const [clearingAliasesLinkId, setClearingAliasesLinkId] = useState("");
   const [isAuthorized, setIsAuthorized] = useState(false);
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
+  const [tenantSearch, setTenantSearch] = useState("");
+  const [newPresetName, setNewPresetName] = useState("");
+  const [newPresetKey, setNewPresetKey] = useState("");
+  const [newPresetDescription, setNewPresetDescription] = useState("");
+  const pathname = usePathname();
+  const view = pathname === "/admin" || pathname === "/admin/users" ? "overview" : pathname.split("/")[2];
   const activeGlobalDomains = useMemo(() => globalDomains.filter((domain) => domain.status === "ACTIVE"), [globalDomains]);
   const selectedTenant = useMemo(() => users.find((user) => user.id === linkTenantId), [linkTenantId, users]);
   const selectedTenantAssignedDomain = useMemo(
     () =>
-      selectedTenant?.assignedDomainId
-        ? activeGlobalDomains.find((domain) => domain.id === selectedTenant.assignedDomainId)
+      selectedTenant?.domainAssignments?.some((assignment) => assignment.domainId === linkDomainId && (!assignment.expiresAt || new Date(assignment.expiresAt).getTime() > Date.now()))
+        ? activeGlobalDomains.find((domain) => domain.id === linkDomainId)
         : null,
-    [activeGlobalDomains, selectedTenant],
+    [activeGlobalDomains, selectedTenant, linkDomainId],
   );
 
   function domainAssignmentLabel(domain: GlobalDomain) {
@@ -413,8 +428,14 @@ export default function SuperAdminUsersPage() {
   }
 
   useEffect(() => {
-    setIsAuthorized(true);
-    setIsCheckingAuth(false);
+    let active = true;
+    void fetch("/api/auth/session", { cache: "no-store" }).then((response) => response.json()).then((session) => {
+      if (!active) return;
+      if (session?.user?.role !== "SUPER_ADMIN") { window.location.assign("/admin/login"); return; }
+      setIsAuthorized(true);
+      setIsCheckingAuth(false);
+    }).catch(() => { if (active) window.location.assign("/admin/login"); });
+    return () => { active = false; };
   }, []);
 
   useEffect(() => {
@@ -458,8 +479,9 @@ export default function SuperAdminUsersPage() {
       return;
     }
 
-    if (!linkDomainId && activeGlobalDomains.length > 0) {
-      setLinkDomainId(activeGlobalDomains[0].id);
+    if (!selectedTenantAssignedDomain) {
+      const first = selectedTenant?.domainAssignments?.find((assignment) => activeGlobalDomains.some((domain) => domain.id === assignment.domainId) && (!assignment.expiresAt || new Date(assignment.expiresAt).getTime() > Date.now()));
+      if (first && first.domainId !== linkDomainId) setLinkDomainId(first.domainId);
     }
 
     if (!linkPagePreset && pagePresets.length > 0) {
@@ -490,6 +512,15 @@ export default function SuperAdminUsersPage() {
 
     const payload = await response.json().catch(() => ({ error: "Unable to save preset." }));
     setPresetMessage(payload.error ?? "Unable to save preset.");
+  }
+
+  async function handleCreatePreset(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const response = await fetch("/api/admin/page-presets", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: newPresetKey, name: newPresetName, description: newPresetDescription }) });
+    const result = await response.json();
+    if (!response.ok) { setPresetMessage(result.error || "Unable to create preset."); return; }
+    setNewPresetName(""); setNewPresetKey(""); setNewPresetDescription("");
+    await fetchPagePresets(); setEditingPresetKey(result.key); setPresetMessage("Preset created. You can edit it below.");
   }
 
   async function handleUploadPresetZip() {
@@ -528,17 +559,17 @@ export default function SuperAdminUsersPage() {
     setIsUploadingPresetZip(false);
   }
 
-  async function handleAssignTenantDomain(userId: string, assignedDomainId: string) {
+  async function handleAssignTenantDomain(userId: string, assignedDomainId: string, remove = false) {
     setAssigningDomainUserId(userId);
     setMessage("");
 
-    const response = await fetch("/api/admin/users", {
-      method: "PATCH",
+    const response = await fetch("/api/admin/tenant-domains", {
+      method: remove ? "DELETE" : "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         userId,
-        assignedDomainId: assignedDomainId || null,
-        assignedDomainExpiryBundle: domainExpiryBundles[userId] ?? "none",
+        domainId: assignedDomainId,
+        expiryBundle: domainExpiryBundles[`${userId}:${assignedDomainId}`] ?? domainExpiryBundles[userId] ?? "none",
       }),
     });
 
@@ -614,6 +645,8 @@ export default function SuperAdminUsersPage() {
         userId: user.id,
         newPassword,
         clearAuthenticator: Boolean(tenantResetClearAuthenticator[user.id]),
+        adminPassword: adminResetPasswords[user.id] ?? "",
+        adminCode: adminResetCodes[user.id] ?? "",
       }),
     });
 
@@ -627,6 +660,8 @@ export default function SuperAdminUsersPage() {
         return next;
       });
       setTenantResetClearAuthenticator((current) => ({ ...current, [user.id]: false }));
+      setAdminResetPasswords((current) => ({ ...current, [user.id]: "" }));
+      setAdminResetCodes((current) => ({ ...current, [user.id]: "" }));
       setTenantResetMessages((current) => ({
         ...current,
         [user.id]: {
@@ -688,6 +723,23 @@ export default function SuperAdminUsersPage() {
         }
       : editingPreset?.files.find((file) => file.filePath === editingFilePath);
   const isSelectedPresetTextFile = !selectedPresetFile || (selectedPresetFile.contentEncoding ?? "utf8") === "utf8";
+  const tenants = users.filter((user) => user.role === "WORKSPACE_USER");
+  const currentTime = Date.now();
+  const accessIssues = tenants.filter((user) => !user.tenantAccessActive || (user.tenantAccessExpiresAt && new Date(user.tenantAccessExpiresAt).getTime() <= currentTime));
+  const assignmentIssues = tenants.filter((user) => !user.domainAssignments?.some((assignment) => assignment.domain.status === "ACTIVE" && (!assignment.expiresAt || new Date(assignment.expiresAt).getTime() > currentTime)));
+  const inactiveDomains = globalDomains.filter((domain) => domain.status !== "ACTIVE");
+  const recentTenants = [...tenants].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()).slice(0, 4);
+  const overviewMetrics = [
+    { label: "Active tenants", value: tenants.length - accessIssues.length, detail: `${tenants.length} total workspaces`, icon: "◉", href: "/admin/tenants", tone: "sky" },
+    { label: "Active domains", value: globalDomains.length - inactiveDomains.length, detail: `${globalDomains.length} domains in pool`, icon: "◎", href: "/admin/domains", tone: "mint" },
+    { label: "Active links", value: managedLinks.filter((link) => link.status === "ACTIVE" && (!link.expiresAt || new Date(link.expiresAt).getTime() > currentTime)).length, detail: `${managedLinks.length} managed links`, icon: "↗", href: "/admin/links", tone: "violet" },
+    { label: "Page presets", value: pagePresets.length, detail: "Available for your links", icon: "▤", href: "/admin/presets", tone: "amber" },
+  ];
+  const overviewIssues = [
+    { label: "Tenant access", detail: "Inactive or expired workspace access", count: accessIssues.length, href: "/admin/tenants", icon: "◉" },
+    { label: "Domain assignments", detail: "Missing or expired tenant domains", count: assignmentIssues.length, href: "/admin/tenants", icon: "◎" },
+    { label: "Inactive domains", detail: "Domains that are not active in the pool", count: inactiveDomains.length, href: "/admin/domains", icon: "◇" },
+  ];
 
   if (isCheckingAuth) {
     return (
@@ -700,58 +752,53 @@ export default function SuperAdminUsersPage() {
   }
 
   return (
-    <main className="app-shell dark-shell">
+    <main className="app-shell dark-shell admin-console">
       <aside className="app-sidebar">
         <div className="app-brand">
           <p className="app-brand-kicker">Super Admin</p>
           <h1 className="app-brand-title">Control Center</h1>
         </div>
         <nav className="app-sidebar-nav">
-        <a className="rounded-md px-3 py-2 hover:bg-white/10" href="#tenant-access">
-          Tenant Access
-        </a>
-        <a className="rounded-md px-3 py-2 hover:bg-white/10" href="#security">
-          Security
-        </a>
-        <a className="rounded-md px-3 py-2 hover:bg-white/10" href="#managed-links">
-          Managed URLs
-        </a>
-        <a className="rounded-md px-3 py-2 hover:bg-white/10" href="#presets">
-          File Manager
-        </a>
-        <a className="rounded-md px-3 py-2 hover:bg-white/10" href="#domain-pool">
-          Domains
-        </a>
-        <a className="rounded-md px-3 py-2 hover:bg-white/10" href="#workspaces">
-          Workspaces
-        </a>
+        {([ ["overview", "/admin", "Overview"], ["tenants", "/admin/tenants", "Tenants"], ["links", "/admin/links", "Links"], ["domains", "/admin/domains", "Domains"], ["presets", "/admin/presets", "Presets"], ["security", "/admin/security", "Security"] ] as const).map(([key, href, label]) => <a key={key} href={href} aria-current={view === key ? "page" : undefined} className="admin-nav-link"><AdminIcon name={key} /><span>{label}</span>{view === key ? <span className="admin-nav-current" /> : null}</a>)}
         </nav>
         <div className="app-sidebar-actions">
           <ThemeToggle />
-          <SignOutButton callbackUrl="/admin/login" preserveSession />
+          <SignOutButton callbackUrl="/admin/login" />
         </div>
       </aside>
 
       <div className="app-main">
       <div className="mx-auto max-w-7xl space-y-5">
-      <div className="app-topbar">
-        <div>
-          <p className="text-sm font-semibold uppercase text-sky-700">Infrastructure</p>
-          <h1>System Infrastructure Manager</h1>
-          <p className="mt-1 max-w-2xl text-sm">Provision tenants, manage branded domains, assign links, and edit hosted preset folders from one control surface.</p>
-        </div>
-      </div>
+      {view !== "overview" ? <header className="admin-section-hero">
+        <div><p className="overview-eyebrow"><span /> CONTROL CENTER / {view.toUpperCase()}</p><h1>{({ tenants: "Tenant workspaces", links: "Managed links", domains: "Domain pool", presets: "Page presets", security: "Admin security" } as Record<string, string>)[view] ?? "Control Center"}</h1><p>{({ tenants: "Provision accounts and manage access, domains, and workspace settings.", links: "Create and maintain the destinations and pages assigned to your tenants.", domains: "Manage your domain inventory and check DNS health in one place.", presets: "Create, preview, and edit the pages available for your links.", security: "Manage the sign-in protection for your administrator account." } as Record<string, string>)[view]}</p></div>
+        <div className="admin-hero-icon"><AdminIcon name={(["tenants", "links", "domains", "presets", "security"] as const).find((key) => key === view) ?? "overview"} /></div>
+      </header> : null}
 
-      <Card id="security">
+      {view !== "overview" ? <nav className="admin-section-nav" aria-label="On this page">{(view === "tenants" ? [["#tenant-access", "Provision tenant"], ["#workspaces", "Workspaces"]] : view === "links" ? [["#create-managed-link", "Create link"], ["#link-inventory", "Link inventory"]] : view === "domains" ? [["#domain-pool", "Domain inventory"]] : view === "presets" ? [["#create-preset", "Create preset"], ["#preset-library", "Preset library"], ["#preset-editor", "Editor"]] : [["#security", "Authenticator"]]).map(([href, label]) => <a key={href} href={href}>{label}<span aria-hidden="true">↗</span></a>)}</nav> : null}
+
+      {view === "overview" ? <div className="admin-overview">
+        <header className="overview-hero">
+          <div><p className="overview-eyebrow"><span /> CONTROL CENTER / OVERVIEW</p><h1>Everything in one place.</h1><p className="overview-hero-copy">A clear view of your workspaces, domains, and links.</p></div>
+          <div className="overview-hero-actions"><a className="overview-action secondary" href="/admin/links#managed-links">Create link <span aria-hidden="true">↗</span></a><a className="overview-action primary" href="/admin/tenants#tenant-access"><span aria-hidden="true">＋</span> Add tenant</a></div>
+        </header>
+        <div className="overview-heading"><div><p className="overview-kicker">YOUR PLATFORM</p><h2>At a glance</h2></div><span>Live overview</span></div>
+        <section aria-label="Platform summary" className="overview-metrics">{overviewMetrics.map((metric) => <a href={metric.href} key={metric.label} className={`overview-metric tone-${metric.tone}`}><div className="overview-metric-top"><span className="overview-metric-icon" aria-hidden="true">{metric.icon}</span><span className="overview-metric-arrow" aria-hidden="true">↗</span></div><p className="overview-metric-value">{metric.value}</p><h3>{metric.label}</h3><p className="overview-metric-detail">{metric.detail}</p></a>)}</section>
+        <div className="overview-columns">
+          <section className="overview-panel"><div className="overview-panel-heading"><div><p className="overview-kicker">STAY ON TOP</p><h2>Needs attention</h2><p>Items that may need your review.</p></div><span className="overview-total">{accessIssues.length + assignmentIssues.length + inactiveDomains.length} items</span></div><div className="overview-issue-list">{overviewIssues.map((issue) => <a href={issue.href} className="overview-issue" key={issue.label}><span className={issue.count ? "overview-issue-icon has-issues" : "overview-issue-icon"} aria-hidden="true">{issue.icon}</span><span className="overview-issue-copy"><strong>{issue.label}</strong><small>{issue.detail}</small></span><span className={issue.count ? "overview-count has-issues" : "overview-count"}>{issue.count}</span><span className="overview-row-arrow" aria-hidden="true">→</span></a>)}</div><p className="overview-note">Domain DNS health is checked in the Domains view.</p></section>
+          <section className="overview-panel"><div className="overview-panel-heading"><div><p className="overview-kicker">YOUR WORKSPACES</p><h2>Recently added</h2><p>The latest tenants on your platform.</p></div><a className="overview-view-all" href="/admin/tenants">View all <span aria-hidden="true">→</span></a></div><div className="overview-workspaces">{recentTenants.length ? recentTenants.map((tenant) => <a href="/admin/tenants" key={tenant.id} className="overview-workspace"><span className="overview-avatar" aria-hidden="true">{tenant.email.charAt(0).toUpperCase()}</span><span className="overview-workspace-copy"><strong>{tenant.email}</strong><small>Added {new Date(tenant.createdAt).toLocaleDateString()}</small></span><span className={accessIssues.some((issue) => issue.id === tenant.id) ? "overview-status inactive" : "overview-status"}>{accessIssues.some((issue) => issue.id === tenant.id) ? "Inactive" : "Active"}</span></a>) : <div className="overview-empty"><span aria-hidden="true">＋</span><strong>Your first workspace starts here</strong><p>Provision a tenant to see it appear in this list.</p><a href="/admin/tenants#tenant-access">Add your first tenant →</a></div>}</div></section>
+        </div>
+      </div> : null}
+
+      {view === "security" ? <><Card id="security">
         <CardHeader className="bg-indigo-500/10">
-          <CardTitle>Admin Security</CardTitle>
+          <CardTitle className="flex items-center gap-3"><span className="admin-title-icon"><AdminIcon name="security" /></span><span>Authenticator settings<span className="admin-title-description">Protect this administrator account with a verification code.</span></span></CardTitle>
         </CardHeader>
         <CardContent>
           <AuthenticatorSettingsPanel />
         </CardContent>
-      </Card>
+      </Card><AdminSessions /><AdminSecurityEvents /></> : null}
 
-      <Card id="tenant-access">
+      {view === "tenants" ? <Card id="tenant-access">
         <CardHeader className="bg-sky-500/10">
           <CardTitle className="flex items-center gap-3">
             <span className="dashboard-icon h-8 w-8 text-sky-300">
@@ -792,9 +839,9 @@ export default function SuperAdminUsersPage() {
           </form>
           {message ? <p className="mt-4 text-sm font-medium text-slate-600">{message}</p> : null}
         </CardContent>
-      </Card>
+      </Card> : null}
 
-      <Card id="managed-links">
+      {view === "links" ? <Card id="managed-links">
         <CardHeader className="bg-violet-500/10">
           <CardTitle className="flex items-center gap-3">
             <span className="dashboard-icon h-8 w-8 text-violet-300">
@@ -807,7 +854,8 @@ export default function SuperAdminUsersPage() {
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-6">
-          <form onSubmit={handleCreateManagedLink} className="dashboard-subpanel p-4">
+          <form id="create-managed-link" onSubmit={handleCreateManagedLink} className="dashboard-subpanel admin-workflow p-4">
+            <div className="admin-workflow-heading"><span className="admin-title-icon"><AdminIcon name="plus" /></span><div><h3>Create a managed link</h3><p>Choose a tenant, then configure its page and destination.</p></div></div>
             <div className="grid gap-4 lg:grid-cols-2">
               <label className="text-sm font-medium text-slate-700">
                 Tenant
@@ -834,7 +882,7 @@ export default function SuperAdminUsersPage() {
                   className="mt-1 h-10 w-full rounded-md border border-slate-300 bg-white px-3 outline-none focus:border-slate-900"
                   required
                 >
-                  {activeGlobalDomains.map((domain) => (
+                  {activeGlobalDomains.filter((domain) => selectedTenant?.domainAssignments?.some((assignment) => assignment.domainId === domain.id && (!assignment.expiresAt || new Date(assignment.expiresAt).getTime() > Date.now()))).map((domain) => (
                     <option key={domain.id} value={domain.id}>
                       {domain.hostString}
                     </option>
@@ -920,6 +968,8 @@ export default function SuperAdminUsersPage() {
           </form>
           {linkMessage ? <p className="mt-4 text-sm font-medium text-slate-600">{linkMessage}</p> : null}
 
+          <div id="link-inventory" className="admin-list-heading"><div><p className="admin-section-kicker">MANAGE LINKS</p><h3>Link inventory</h3><p>Review and update your assigned links.</p></div><span className="admin-count">{managedLinks.length} links</span></div>
+          {managedLinks.length === 0 ? <p className="admin-empty">No managed links yet. Create one above to get started.</p> : null}
           <div className="grid gap-4">
             {managedLinks.map((link) => {
               const host = link.domain?.hostString ?? "unassigned-domain";
@@ -1071,9 +1121,9 @@ export default function SuperAdminUsersPage() {
             })}
           </div>
         </CardContent>
-      </Card>
+      </Card> : null}
 
-      <Card id="presets">
+      {view === "presets" ? <Card id="presets">
         <CardHeader className="bg-emerald-500/10">
           <CardTitle className="flex items-center gap-3">
             <span className="dashboard-icon h-8 w-8 text-emerald-300">
@@ -1088,7 +1138,23 @@ export default function SuperAdminUsersPage() {
           </CardTitle>
         </CardHeader>
         <CardContent>
-          <form onSubmit={handleSavePreset} className="space-y-4">
+          <div id="create-preset" className="admin-list-heading"><div><p className="admin-section-kicker">CREATE</p><h3>New preset</h3><p>Start with a blank page, then customize its files.</p></div><span className="admin-title-icon"><AdminIcon name="plus" /></span></div>
+          <form onSubmit={handleCreatePreset} className="dashboard-subpanel admin-workflow mb-6 grid gap-3 p-4 md:grid-cols-3">
+            <label className="text-sm">Name<input className="mt-1 h-10 w-full rounded border px-3" value={newPresetName} onChange={(e) => setNewPresetName(e.target.value)} required /></label>
+            <label className="text-sm">Key<input className="mt-1 h-10 w-full rounded border px-3" value={newPresetKey} onChange={(e) => setNewPresetKey(e.target.value.toLowerCase())} pattern="[a-z0-9][a-z0-9-]{1,47}" required /></label>
+            <label className="text-sm">Description<input className="mt-1 h-10 w-full rounded border px-3" value={newPresetDescription} onChange={(e) => setNewPresetDescription(e.target.value)} required /></label>
+            <Button type="submit">Create preset</Button>
+          </form>
+          <div id="preset-library" className="admin-list-heading"><div><p className="admin-section-kicker">YOUR LIBRARY</p><h3>Choose a preset</h3><p>Select a preview to edit its files below.</p></div><span className="admin-count">{pagePresets.length} presets</span></div>
+          <div className="admin-preset-grid mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            {pagePresets.map((preset) => {
+              const css = preset.files.find((file) => file.filePath === "styles.css" && (file.contentEncoding ?? "utf8") === "utf8")?.content ?? "";
+              const html = preset.htmlContent.replace(/<link[^>]+href=["'](?:\.\/)?styles\.css["'][^>]*>/i, `<style>${css}</style>`).replaceAll("{{host}}", "example.com").replaceAll("{{slug}}", "welcome").replaceAll("{{destinationUrl}}", "#");
+              return <button type="button" key={preset.key} onClick={() => setEditingPresetKey(preset.key)} className={`overflow-hidden rounded-lg border text-left ${editingPresetKey === preset.key ? "border-sky-500 ring-2 ring-sky-500/30" : "border-slate-300"}`}><iframe title={`${preset.name} preview`} srcDoc={html} sandbox="" tabIndex={-1} className="pointer-events-none h-40 w-full border-0 bg-white" /><span className="block p-3"><strong>{preset.name}</strong><span className="block text-sm text-slate-500">{preset.description}</span></span></button>;
+            })}
+          </div>
+          <div id="preset-editor" className="admin-list-heading"><div><p className="admin-section-kicker">EDIT &amp; PUBLISH</p><h3>Preset editor</h3><p>Update the selected page or upload a complete folder.</p></div><span className="admin-title-icon"><AdminIcon name="presets" /></span></div>
+          <form onSubmit={handleSavePreset} className="admin-editor space-y-4">
             <label className="block text-sm font-medium text-slate-700">
               Preset
               <select
@@ -1239,16 +1305,16 @@ export default function SuperAdminUsersPage() {
             {presetMessage ? <p className="text-sm font-medium text-slate-600">{presetMessage}</p> : null}
           </form>
         </CardContent>
-      </Card>
+      </Card> : null}
 
-      <AdminDomainPool
+      {view === "domains" ? <><AdminDomainPool
         domains={globalDomains}
         onDomainsChanged={async () => {
           await Promise.all([fetchGlobalDomains(), fetchUsers(), fetchManagedLinks()]);
         }}
-      />
+      /><DomainAlerts /></> : null}
 
-      <Card id="workspaces">
+      {view === "tenants" ? <Card id="workspaces">
         <CardHeader className="bg-amber-500/10">
           <CardTitle className="flex items-center gap-3">
             <span className="dashboard-icon h-8 w-8 text-amber-300">
@@ -1264,35 +1330,40 @@ export default function SuperAdminUsersPage() {
           </CardTitle>
         </CardHeader>
         <CardContent>
+          <div className="admin-list-heading"><div><p className="admin-section-kicker">YOUR TENANTS</p><h3>Workspace directory</h3><p>Open a workspace to manage its settings and access.</p></div><span className="admin-count">{tenants.length} tenants</span></div>
+          {message ? <p role="status" className="mb-4 text-sm text-slate-500">{message}</p> : null}
+          <label className="admin-search mb-4 block max-w-md text-sm"><span className="sr-only">Search workspaces</span><AdminIcon name="search" /><input className="h-10 w-full rounded border px-3" value={tenantSearch} onChange={(e) => setTenantSearch(e.target.value)} placeholder="Search workspaces by email" /></label>
+          {users.filter((u) => u.role === "WORKSPACE_USER").length === 0 ? <div className="mb-4 grid gap-3 md:grid-cols-3"><p className="md:col-span-3 text-sm text-slate-500">Example workspaces · sample data only</p>{["ava@northstar.example", "mateo@brightleaf.example", "jordan@atlas.example"].map((email, i) => <div className="dashboard-subpanel p-4" key={email}><strong>{email}</strong><p className="mt-2 text-sm text-slate-500">{["Active · 12 links", "Needs review · 4 links", "Pending · 0 links"][i]}</p></div>)}</div> : null}
           <div className="grid gap-4">
-            {users.map((user) => (
-              <article key={user.id} className="dashboard-row p-4">
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+            {users.filter((user) => user.role === "WORKSPACE_USER" && user.email.toLowerCase().includes(tenantSearch.toLowerCase())).map((user) => (
+              <details key={user.id} className="dashboard-row p-4">
+                <summary className="mb-3 flex cursor-pointer flex-wrap items-center justify-between gap-3">
                   <div className="min-w-0">
                     <p className="truncate font-semibold text-slate-950">{user.email}</p>
-                    <p className="mt-1 text-xs font-semibold uppercase text-slate-500">{user.role}</p>
+                    <p className="mt-1 text-xs font-semibold text-slate-500">{user.tenantAccessActive && (!user.tenantAccessExpiresAt || new Date(user.tenantAccessExpiresAt).getTime() > Date.now()) ? "Active" : "Inactive or expired"} · {user.domainAssignments?.length ?? 0} assigned domains</p>
                   </div>
                   <div className="grid grid-cols-3 gap-2 text-xs">
                     <span className="rounded-md bg-blue-50 px-2 py-2 font-semibold text-blue-700">{user._count?.links ?? 0} links</span>
                     <span className="rounded-md bg-slate-50 px-2 py-2 font-semibold text-slate-600">{user._count?.domains ?? 0} domains</span>
                     <span className="rounded-md bg-slate-50 px-2 py-2 font-semibold text-slate-600">{new Date(user.createdAt).toLocaleDateString()}</span>
                   </div>
-                </div>
+                </summary>
                 <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
 
                   {user.role === "WORKSPACE_USER" ? (
                     <div className="dashboard-subpanel p-3 shadow-none">
-                      <p className="text-xs font-bold uppercase text-sky-300">Assigned Domain</p>
+                      <p className="text-xs font-bold uppercase text-sky-300">Assigned Domains</p>
+                      {(user.domainAssignments ?? []).map((assignment) => <div key={assignment.domainId} className="mt-3 border-b border-slate-300/30 pb-3"><p className="break-all text-sm font-semibold">{assignment.domain.hostString}</p><p className="text-xs text-slate-400">{assignment.domain.status} · {formatExpiry(assignment.expiresAt)}</p><div className="mt-2 flex flex-wrap gap-2"><select aria-label={`Expiry for ${assignment.domain.hostString}`} value={domainExpiryBundles[`${user.id}:${assignment.domainId}`] ?? "none"} onChange={(event) => setDomainExpiryBundles((current) => ({ ...current, [`${user.id}:${assignment.domainId}`]: event.target.value }))} className="h-9 rounded border px-2 text-sm"><option value="none">No expiry</option><option value="1w">1 week</option><option value="2w">2 weeks</option><option value="1m">1 month</option><option value="3m">3 months</option></select><Button type="button" disabled={assigningDomainUserId === user.id} onClick={() => void handleAssignTenantDomain(user.id, assignment.domainId)}>Save expiry</Button><Button type="button" className="bg-red-600" disabled={assigningDomainUserId === user.id} onClick={() => { if (window.confirm(`Remove ${assignment.domain.hostString} from ${user.email}? Its links on this domain will stop working.`)) void handleAssignTenantDomain(user.id, assignment.domainId, true); }}>Remove</Button></div></div>)}
                       <label className="mt-3 block text-sm font-medium text-slate-700">
                         Domain
                         <select
-                          value={user.assignedDomainId ?? ""}
-                          onChange={(event) => void handleAssignTenantDomain(user.id, event.target.value)}
+                          value={domainChoices[user.id] ?? ""}
+                          onChange={(event) => setDomainChoices((current) => ({ ...current, [user.id]: event.target.value }))}
                           className="mt-1 h-9 w-full rounded-md border border-slate-300 bg-white px-2 text-sm outline-none focus:border-sky-400"
                           disabled={assigningDomainUserId === user.id}
                         >
-                          <option value="">No domain assigned</option>
-                          {activeGlobalDomains.map((domain) => (
+                          <option value="">Choose a domain</option>
+                          {activeGlobalDomains.filter((domain) => !user.domainAssignments?.some((assignment) => assignment.domainId === domain.id)).map((domain) => (
                             <option key={domain.id} value={domain.id}>
                               {domain.hostString} ({domainAssignmentLabel(domain)})
                             </option>
@@ -1314,17 +1385,12 @@ export default function SuperAdminUsersPage() {
                         <Button
                           type="button"
                           className="h-9 bg-sky-600 px-3 hover:bg-sky-500"
-                          disabled={assigningDomainUserId === user.id}
-                          onClick={() => void handleAssignTenantDomain(user.id, user.assignedDomainId ?? "")}
+                          disabled={assigningDomainUserId === user.id || !domainChoices[user.id]}
+                          onClick={() => void handleAssignTenantDomain(user.id, domainChoices[user.id])}
                         >
-                          Save Time
+                          Add domain
                         </Button>
                       </div>
-                      <p className="mt-3 text-xs text-slate-400">
-                        {user.assignedDomain
-                          ? `${user.assignedDomain.hostString} / ${formatExpiry(user.assignedDomainExpiresAt)}`
-                          : "No active domain assigned."}
-                      </p>
                     </div>
                   ) : (
                     <div className="dashboard-subpanel p-3 text-sm text-slate-400 shadow-none">System access does not require domain assignment.</div>
@@ -1430,6 +1496,8 @@ export default function SuperAdminUsersPage() {
                         />
                         Clear Google Authenticator for this tenant
                       </label>
+                      <label className="mt-3 block text-sm font-medium text-slate-700">Your admin password<input type="password" autoComplete="current-password" className="mt-1 h-9 w-full rounded-md border px-3 text-sm" value={adminResetPasswords[user.id] ?? ""} onChange={(event) => setAdminResetPasswords((current) => ({ ...current, [user.id]: event.target.value }))} /></label>
+                      <label className="mt-3 block text-sm font-medium text-slate-700">Your authenticator code, if enabled<input inputMode="numeric" className="mt-1 h-9 w-full rounded-md border px-3 text-sm" value={adminResetCodes[user.id] ?? ""} onChange={(event) => setAdminResetCodes((current) => ({ ...current, [user.id]: event.target.value.replace(/\D/g, "").slice(0, 6) }))} /></label>
                       {tenantResetMessages[user.id] ? (
                         <p
                           className={
@@ -1542,11 +1610,11 @@ export default function SuperAdminUsersPage() {
                     </div>
                   ) : null}
                 </div>
-              </article>
+              </details>
             ))}
           </div>
         </CardContent>
-      </Card>
+      </Card> : null}
       </div>
       </div>
     </main>

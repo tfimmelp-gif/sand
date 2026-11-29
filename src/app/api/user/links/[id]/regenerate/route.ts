@@ -38,7 +38,7 @@ export async function PATCH(req: Request, context: RouteContext) {
     where: {
       id,
       userId: session.user.id,
-      ...linkAccessWhere(),
+      ...linkAccessWhere(session.user.id),
     },
     include: {
       domain: {

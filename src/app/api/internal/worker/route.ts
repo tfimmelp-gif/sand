@@ -4,6 +4,7 @@ import { flushAnalyticsQueue } from "@/lib/analytics-queue";
 import { nextRotationDate, rotateLinkPrefix } from "@/lib/link-rotation";
 import { prisma } from "@/lib/prisma";
 import { linkAccessWhere } from "@/lib/tenant-access";
+import { checkDueDomains } from "@/lib/domain-monitor";
 
 function isAuthorized(req: Request) {
   const token = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
@@ -16,13 +17,14 @@ export async function POST(req: Request) {
   }
 
   const now = new Date();
-  const [analytics, rotation, cleanup] = await Promise.all([flushAnalyticsQueue(250), rotateDueTenantLinks(now), cleanupExpiredAliases(now)]);
+  const [analytics, rotation, cleanup, domains] = await Promise.all([flushAnalyticsQueue(250), rotateDueTenantLinks(now), cleanupExpiredAliases(now), checkDueDomains(now), prisma.loginAttemptBucket.deleteMany({ where: { resetAt: { lt: now } } }), prisma.adminSession.deleteMany({ where: { expiresAt: { lt: now } } })]);
 
   return NextResponse.json({
     ok: true,
     analytics,
     rotation,
     cleanup,
+    domains,
   });
 }
 
@@ -44,10 +46,6 @@ async function rotateDueTenantLinks(now: Date) {
       id: true,
       autoRotationMode: true,
       autoRotationIntervalHours: true,
-      links: {
-        where: linkAccessWhere(now),
-        select: { id: true },
-      },
     },
     take: 25,
   });
@@ -59,7 +57,8 @@ async function rotateDueTenantLinks(now: Date) {
   for (const tenant of tenants) {
     const intervalHours = tenant.autoRotationIntervalHours ?? 24;
 
-    for (const link of tenant.links) {
+    const links = await prisma.link.findMany({ where: { userId: tenant.id, ...linkAccessWhere(tenant.id, now) }, select: { id: true } });
+    for (const link of links) {
       try {
         await rotateLinkPrefix({
           linkId: link.id,

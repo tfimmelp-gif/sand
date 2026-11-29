@@ -13,8 +13,8 @@ import {
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { SignOutButton } from "@/components/sign-out-button";
-import { ThemeToggle } from "@/components/theme-toggle";
+import { TenantSidebar } from "@/components/tenant-sidebar";
+import { AdminIcon } from "@/components/admin-icon";
 
 type Domain = {
   id: string;
@@ -101,7 +101,7 @@ export default function UserWorkspaceLinksPage() {
     if (domainsResponse.ok) {
       const domainData = asArray<Domain>(await domainsResponse.json());
       setDomains(domainData);
-      setSelectedDomain((current) => current || domainData[0]?.id || "");
+      setSelectedDomain((current) => domainData.some((domain) => domain.id === current) ? current : domainData[0]?.id || "");
     }
 
     if (analyticsResponse.ok) {
@@ -229,33 +229,12 @@ export default function UserWorkspaceLinksPage() {
   }
 
   return (
-    <main className="app-shell dark-shell">
-      <aside className="app-sidebar">
-        <div className="app-brand">
-          <p className="app-brand-kicker">Tenant Portal</p>
-          <h1 className="app-brand-title">Workspace</h1>
-        </div>
-        <nav className="app-sidebar-nav">
-          <a href="/dashboard">Overview</a>
-          <a href="/dashboard/links">Link Builder</a>
-          <a href="#create-link">Create Link</a>
-          <a href="#active-links">Active Links</a>
-          <a href="#traffic-breakdown">Traffic Breakdown</a>
-        </nav>
-        <div className="app-sidebar-actions">
-          <ThemeToggle />
-          <SignOutButton />
-        </div>
-      </aside>
+    <main className="app-shell dark-shell admin-console tenant-console">
+      <TenantSidebar />
       <div className="app-main">
       <div className="mx-auto max-w-7xl space-y-5">
-      <div className="app-topbar">
-        <div>
-          <p className="text-sm font-semibold uppercase text-violet-700">Routing</p>
-          <h1>Link Builder</h1>
-          <p className="mt-1 max-w-2xl text-sm">Create routed links, assign page presets, and watch campaign traffic move through the workspace.</p>
-        </div>
-      </div>
+      <header className="admin-section-hero"><div><p className="overview-eyebrow"><span /> TENANT PORTAL / LINKS</p><h1>Link builder</h1><p>Create and manage your links, page presets, and routing performance.</p></div><div className="admin-hero-icon"><AdminIcon name="links" /></div></header>
+      <nav className="admin-section-nav" aria-label="On this page"><a href="#create-link">Create link ↗</a><a href="#active-links">Active links ↗</a><a href="#traffic-breakdown">Traffic breakdown ↗</a></nav>
 
       <Card className="border-violet-400/20 bg-violet-500/10">
         <CardHeader>

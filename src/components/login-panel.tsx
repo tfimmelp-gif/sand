@@ -92,12 +92,12 @@ export function LoginPanel({ expectedRole, eyebrow, title, subtitle, buttonLabel
               <input
                 className="h-10 w-full rounded-md border border-slate-300 bg-white px-3 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
                 type="text"
-                inputMode="numeric"
+                inputMode="text"
                 autoComplete="one-time-code"
                 name="authenticatorCode"
                 value={authenticatorCode}
-                onChange={(event) => setAuthenticatorCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
-                placeholder="Only if enabled"
+                onChange={(event) => setAuthenticatorCode(event.target.value.replace(/[^a-fA-F0-9]/g, "").slice(0, 24))}
+                placeholder="Authenticator or recovery code"
               />
             </label>
             {error ? <p className="text-sm font-medium text-red-600">{error}</p> : null}
