@@ -1,8 +1,8 @@
-import { isIP } from "node:net";
+import { BlockList, isIP } from "node:net";
 import { Resolver } from "node:dns/promises";
 import { normalizeHost } from "@/lib/domains";
 
-export type DomainDnsState = "PASS" | "DNS_MISMATCH" | "NOT_RESOLVED" | "CONFIGURATION_MISSING" | "CHECK_ERROR";
+export type DomainDnsState = "PASS" | "PROXY_DETECTED" | "DNS_MISMATCH" | "NOT_RESOLVED" | "CONFIGURATION_MISSING" | "CHECK_ERROR";
 export type DomainDnsStatus = {
   domain: string;
   state: DomainDnsState;
@@ -32,6 +32,24 @@ type DnsEvaluation = {
 };
 
 function unique(values: string[]) { return [...new Set(values)]; }
+// Snapshot of Cloudflare's published proxy ranges. These can change; an unknown
+// address is never treated as a verified origin or as proof of a proxy.
+// https://www.cloudflare.com/ips-v4 and https://www.cloudflare.com/ips-v6
+const cloudflareRanges = new BlockList();
+for (const [network, prefix] of [
+  ["173.245.48.0", 20], ["103.21.244.0", 22], ["103.22.200.0", 22], ["103.31.4.0", 22],
+  ["141.101.64.0", 18], ["108.162.192.0", 18], ["190.93.240.0", 20], ["188.114.96.0", 20],
+  ["197.234.240.0", 22], ["198.41.128.0", 17], ["162.158.0.0", 15], ["104.16.0.0", 13],
+  ["104.24.0.0", 14], ["172.64.0.0", 13], ["131.0.72.0", 22],
+] as const) cloudflareRanges.addSubnet(network, prefix, "ipv4");
+for (const [network, prefix] of [
+  ["2400:cb00::", 32], ["2606:4700::", 32], ["2803:f800::", 32], ["2405:b500::", 32],
+  ["2405:8100::", 32], ["2a06:98c0::", 29], ["2c0f:f248::", 32],
+] as const) cloudflareRanges.addSubnet(network, prefix, "ipv6");
+export function isCloudflareProxyIp(address: string) {
+  const version = isIP(address);
+  return version === 4 ? cloudflareRanges.check(address, "ipv4") : version === 6 ? cloudflareRanges.check(address, "ipv6") : false;
+}
 function canonicalIp(value: string) {
   if (isIP(value) !== 6) return value;
   try { return new URL(`http://[${value}]/`).hostname.slice(1, -1); } catch { return value.toLowerCase(); }
@@ -62,6 +80,8 @@ export function evaluateDomainDns(input: DnsEvaluation): DomainDnsStatus {
   const matchingAaaa = Boolean(expectedAaaa && aaaaRecords.includes(canonicalIp(expectedAaaa)));
   const matchingCname = Boolean(expectedCname && cnameRecords.includes(expectedCname));
   const pointsToServer = matchingA || matchingAaaa || matchingCname;
+  const resolvedAddresses = [...aRecords, ...aaaaRecords];
+  const cloudflareProxy = resolvedAddresses.length > 0 && resolvedAddresses.every(isCloudflareProxyIp);
   const hasLookupError = [aResult, aaaaResult, cnameResult].some(lookupFailed);
   const unexpectedA = Boolean(expectedA && aRecords.some((address) => address !== expectedA));
   const unexpectedAaaa = Boolean(expectedAaaa && aaaaRecords.some((address) => address !== canonicalIp(expectedAaaa)));
@@ -78,6 +98,9 @@ export function evaluateDomainDns(input: DnsEvaluation): DomainDnsStatus {
   } else if (!expectedA && !expectedAaaa && !expectedCname) {
     state = "CONFIGURATION_MISSING";
     message = "DNS records exist, but the platform has no valid comparison target. Configure PUBLIC_SERVER_IP, PUBLIC_SERVER_IPV6, or PLATFORM_CNAME_TARGET.";
+  } else if (cloudflareProxy && !matchingA && !matchingAaaa) {
+    state = "PROXY_DETECTED";
+    message = "DNS returned Cloudflare proxy addresses. Check the origin address in Cloudflare; public DNS alone cannot confirm which server the proxy uses.";
   } else if (unexpectedA || unexpectedAaaa) {
     state = "DNS_MISMATCH";
     message = "DNS includes an address that differs from the configured platform target. Check all A and AAAA records and the configured target; a proxy can intentionally return different addresses.";

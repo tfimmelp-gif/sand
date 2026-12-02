@@ -23,6 +23,7 @@ type Sort = "NEWEST" | "HOST" | "LINKS" | "DNS";
 
 const stateLabels: Record<DomainDnsState, string> = {
   PASS: "DNS matches",
+  PROXY_DETECTED: "Cloudflare proxy",
   DNS_MISMATCH: "Target mismatch",
   NOT_RESOLVED: "No DNS records",
   CONFIGURATION_MISSING: "Setup required",
@@ -143,7 +144,7 @@ export function AdminDomainPool({
       if (!response.ok) throw new Error(await responseError(response, "Unable to check DNS."));
       const result = (await response.json()) as DomainDnsStatus;
       setDnsStatuses((current) => ({ ...current, [domain.id]: result }));
-      if (result.state === "PASS") await checkTls(domain);
+      if (result.state === "PASS" || result.state === "PROXY_DETECTED") await checkTls(domain);
       else setTlsStatuses((current) => { const next = { ...current }; delete next[domain.id]; return next; });
     } catch (error) {
       setDnsStatuses((current) => ({
@@ -293,18 +294,19 @@ export function AdminDomainPool({
               const tlsResult = tlsStatuses[domain.id];
               const healthLabel = domain.status !== "ACTIVE" ? `Domain ${domain.status.toLowerCase()}` : tlsResult?.status === "error" ? "HTTPS check failed" : result?.state === "PASS" && tlsResult?.status !== "valid" ? "DNS matches; HTTPS not verified" : result ? stateLabels[result.state] : "DNS unchecked";
               const healthy = domain.status === "ACTIVE" && result?.state === "PASS" && tlsResult?.status === "valid";
-              const attention = domain.status !== "ACTIVE" || (result && result.state !== "PASS") || tlsResult?.status === "error";
+              const proxied = domain.status === "ACTIVE" && result?.state === "PROXY_DETECTED" && tlsResult?.status !== "error";
+              const attention = domain.status !== "ACTIVE" || (result && result.state !== "PASS" && result.state !== "PROXY_DETECTED") || tlsResult?.status === "error";
               return (
                 <article key={domain.id} className="dashboard-row p-3">
                   <div className="grid gap-3 xl:grid-cols-[1.4fr_1fr_auto] xl:items-center">
                     <div className="min-w-0">
-                      <p className="truncate font-semibold text-slate-950"><input type="checkbox" aria-label={`Select ${domain.hostString}`} className="mr-2" checked={selectedIds.includes(domain.id)} onChange={(event) => setSelectedIds((current) => event.target.checked ? [...current, domain.id] : current.filter((id) => id !== domain.id))} /><span className={healthy ? "mr-2 text-emerald-600" : attention ? "mr-2 text-rose-600" : "mr-2 text-slate-500"} title={healthLabel} aria-label={healthLabel}>{healthy ? "● ✓" : attention ? "● !" : "● ?"}</span>{domain.hostString}</p>
+                      <p className="truncate font-semibold text-slate-950"><input type="checkbox" aria-label={`Select ${domain.hostString}`} className="mr-2" checked={selectedIds.includes(domain.id)} onChange={(event) => setSelectedIds((current) => event.target.checked ? [...current, domain.id] : current.filter((id) => id !== domain.id))} /><span className={healthy ? "mr-2 text-emerald-600" : proxied ? "mr-2 text-sky-500" : attention ? "mr-2 text-rose-600" : "mr-2 text-slate-500"} title={healthLabel} aria-label={healthLabel}>{healthy ? "● ✓" : proxied ? "● ≈" : attention ? "● !" : "● ?"}</span>{domain.hostString}</p>
                       <p className="text-sm text-slate-500">{linkCount} links · {assignmentLabel(domain)} · Added {new Date(domain.createdAt).toLocaleDateString()}</p>
                       {result ? <p className="text-xs text-slate-500">Last DNS check: {new Date(result.checkedAt).toLocaleString()}</p> : null}
                     </div>
                     <div className="flex flex-wrap gap-2 text-xs font-semibold">
                       <span className="rounded-full bg-blue-50 px-3 py-1 text-blue-700">{domain.status}</span>
-                      <span className={`rounded-full px-3 py-1 ${result?.state === "PASS" ? "bg-emerald-50 text-emerald-700" : result ? "bg-amber-50 text-amber-700" : "bg-slate-50 text-slate-600"}`}>
+                      <span className={`rounded-full px-3 py-1 ${result?.state === "PASS" ? "bg-emerald-50 text-emerald-700" : result?.state === "PROXY_DETECTED" ? "bg-blue-50 text-blue-700" : result ? "bg-amber-50 text-amber-700" : "bg-slate-50 text-slate-600"}`}>
                         {result ? stateLabels[result.state] : "Unchecked"}
                       </span>
                       {tlsResult?.status === "error" ? <span className="rounded-full bg-red-50 px-3 py-1 text-red-700">HTTPS failed</span> : null}
