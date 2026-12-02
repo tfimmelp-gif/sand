@@ -22,11 +22,11 @@ type Filter = "ALL" | "OPEN" | "ASSIGNED" | "IN_USE" | "PASS" | "FAILING" | "UNC
 type Sort = "NEWEST" | "HOST" | "LINKS" | "DNS";
 
 const stateLabels: Record<DomainDnsState, string> = {
-  PASS: "Passing",
+  PASS: "DNS matches",
   DNS_MISMATCH: "Target mismatch",
-  NOT_RESOLVED: "Not resolved",
+  NOT_RESOLVED: "No DNS records",
   CONFIGURATION_MISSING: "Setup required",
-  CHECK_ERROR: "Check error",
+  CHECK_ERROR: "Check incomplete",
 };
 
 function assignmentLabel(domain: AdminGlobalDomain) {
@@ -62,11 +62,11 @@ export function AdminDomainPool({
   const [detailsId, setDetailsId] = useState("");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [tlsStatuses, setTlsStatuses] = useState<Record<string, { status: string; message: string; validTo?: string }>>({});
-  const [tlsCheckingId, setTlsCheckingId] = useState("");
+  const [tlsCheckingIds, setTlsCheckingIds] = useState<string[]>([]);
 
   async function checkTls(domain: AdminGlobalDomain) {
-    setTlsCheckingId(domain.id);
-    try { const response = await fetch(`/api/admin/domains/tls-status?id=${encodeURIComponent(domain.id)}`, { cache: "no-store" }); const result = await response.json(); setTlsStatuses((current) => ({ ...current, [domain.id]: response.ok ? result : { status: "error", message: result.error ?? "Unable to check TLS." } })); } catch { setTlsStatuses((current) => ({ ...current, [domain.id]: { status: "error", message: "Unable to check TLS." } })); } finally { setTlsCheckingId(""); }
+    setTlsCheckingIds((current) => [...current, domain.id]);
+    try { const response = await fetch(`/api/admin/domains/tls-status?id=${encodeURIComponent(domain.id)}`, { cache: "no-store" }); const result = await response.json(); setTlsStatuses((current) => ({ ...current, [domain.id]: response.ok ? result : { status: "error", message: result.error ?? "Unable to check HTTPS." } })); } catch { setTlsStatuses((current) => ({ ...current, [domain.id]: { status: "error", message: "Unable to check HTTPS." } })); } finally { setTlsCheckingIds((current) => current.filter((id) => id !== domain.id)); }
   }
 
   useEffect(() => {
@@ -80,10 +80,9 @@ export function AdminDomainPool({
     });
   }, [domains]);
 
-  const passingCount = Object.values(dnsStatuses).filter((result) => result.state === "PASS").length;
-  const failingCount = Object.values(dnsStatuses).filter((result) =>
-    result.state === "DNS_MISMATCH" || result.state === "NOT_RESOLVED" || result.state === "CHECK_ERROR",
-  ).length;
+  const currentStatuses = domains.map((domain) => dnsStatuses[domain.id]).filter(Boolean);
+  const passingCount = currentStatuses.filter((result) => result.state === "PASS").length;
+  const failingCount = domains.filter((domain) => domain.status !== "ACTIVE" || (dnsStatuses[domain.id] && dnsStatuses[domain.id].state !== "PASS") || tlsStatuses[domain.id]?.status === "error").length;
   const assignedCount = domains.filter((domain) => (domain.assignedUsers?.length ?? 0) > 0).length;
   const expiringAssignments = domains.reduce((total, domain) => total + (domain.assignedUsers ?? []).filter((user) => user.expiresAt && new Date(user.expiresAt).getTime() <= Date.now() + 7 * 86_400_000).length, 0);
 
@@ -105,7 +104,7 @@ export function AdminDomainPool({
       if (filter === "ASSIGNED") return assignments > 0;
       if (filter === "IN_USE") return links > 0;
       if (filter === "PASS") return state === "PASS";
-      if (filter === "FAILING") return state === "DNS_MISMATCH" || state === "NOT_RESOLVED" || state === "CHECK_ERROR";
+      if (filter === "FAILING") return domain.status !== "ACTIVE" || Boolean(state && state !== "PASS") || tlsStatuses[domain.id]?.status === "error";
       if (filter === "UNCHECKED") return !state;
       return true;
     });
@@ -116,35 +115,37 @@ export function AdminDomainPool({
       if (sort === "DNS") return (dnsStatuses[left.id]?.state ?? "ZZZ").localeCompare(dnsStatuses[right.id]?.state ?? "ZZZ");
       return new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime();
     });
-  }, [dnsStatuses, domains, filter, search, sort]);
+  }, [dnsStatuses, domains, filter, search, sort, tlsStatuses]);
 
   async function addDomain(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setMessage("");
     setIsAdding(true);
-    const response = await fetch("/api/admin/domains", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ hostString: host, status: "ACTIVE" }),
-    });
-    if (response.ok) {
+    try {
+      const response = await fetch("/api/admin/domains", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ hostString: host, status: "ACTIVE" }),
+      });
+      if (!response.ok) { setMessage(await responseError(response, "Unable to add global domain.")); return; }
       setHost("");
-      setMessage("Global domain added.");
-      await onDomainsChanged();
-    } else {
-      setMessage(await responseError(response, "Unable to add global domain."));
-    }
-    setIsAdding(false);
+      try { await onDomainsChanged(); setMessage("Domain added. Run a DNS check to verify its records."); }
+      catch { setMessage("Domain added, but the list could not be refreshed. Reload the page to see it."); }
+    } catch {
+      setMessage("Could not contact the server. Refresh the list before retrying; the domain may have been added.");
+    } finally { setIsAdding(false); }
   }
 
   async function checkDomain(domain: AdminGlobalDomain) {
     setCheckingIds((current) => [...current, domain.id]);
-    const response = await fetch(`/api/admin/domains/dns-status?id=${encodeURIComponent(domain.id)}`, { cache: "no-store" });
-    if (response.ok) {
+    try {
+      const response = await fetch(`/api/admin/domains/dns-status?id=${encodeURIComponent(domain.id)}`, { cache: "no-store" });
+      if (!response.ok) throw new Error(await responseError(response, "Unable to check DNS."));
       const result = (await response.json()) as DomainDnsStatus;
       setDnsStatuses((current) => ({ ...current, [domain.id]: result }));
-    } else {
-      const error = await responseError(response, "Unable to check DNS.");
+      if (result.state === "PASS") await checkTls(domain);
+      else setTlsStatuses((current) => { const next = { ...current }; delete next[domain.id]; return next; });
+    } catch (error) {
       setDnsStatuses((current) => ({
         ...current,
         [domain.id]: {
@@ -159,12 +160,13 @@ export function AdminDomainPool({
           resolves: false,
           pointsToServer: false,
           recommendedRecord: "A, AAAA, or CNAME",
-          message: error,
+          message: error instanceof Error ? error.message : "Unable to check DNS. Check your connection and try again.",
           checkedAt: new Date().toISOString(),
         },
       }));
+    } finally {
+      setCheckingIds((current) => current.filter((id) => id !== domain.id));
     }
-    setCheckingIds((current) => current.filter((id) => id !== domain.id));
   }
 
   async function checkDomains(targets: AdminGlobalDomain[]) {
@@ -182,8 +184,8 @@ export function AdminDomainPool({
       }
     }
 
-    await Promise.all(Array.from({ length: Math.min(3, targets.length) }, () => worker()));
-    setCheckProgress(null);
+    try { await Promise.all(Array.from({ length: Math.min(3, targets.length) }, () => worker())); }
+    finally { setCheckProgress(null); }
   }
 
   async function deleteDomain(domain: AdminGlobalDomain) {
@@ -193,20 +195,20 @@ export function AdminDomainPool({
     if (!confirmed) return;
     setDeletingId(domain.id);
     setMessage("");
-    const response = await fetch(`/api/admin/domains/${domain.id}`, { method: "DELETE" });
-    if (response.ok) {
+    try {
+      const response = await fetch(`/api/admin/domains/${domain.id}`, { method: "DELETE" });
+      if (!response.ok) { setMessage(await responseError(response, "Unable to delete domain.")); return; }
       setSelectedIds((current) => current.filter((id) => id !== domain.id));
       setDnsStatuses((current) => {
         const next = { ...current };
         delete next[domain.id];
         return next;
       });
-      setMessage(`${domain.hostString} deleted.`);
-      await onDomainsChanged();
-    } else {
-      setMessage(await responseError(response, "Unable to delete domain."));
-    }
-    setDeletingId("");
+      try { await onDomainsChanged(); setMessage(`${domain.hostString} deleted.`); }
+      catch { setMessage(`${domain.hostString} deleted, but the list could not refresh. Reload the page.`); }
+    } catch {
+      setMessage("Could not contact the server. Refresh the list before retrying; the domain may have been deleted.");
+    } finally { setDeletingId(""); }
   }
 
   return (
@@ -252,9 +254,9 @@ export function AdminDomainPool({
           <div className="admin-domain-stats mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {[
               ["Total", domains.length, "Registered domains"],
-              ["Checked", Object.keys(dnsStatuses).length, `${domains.length - Object.keys(dnsStatuses).length} unchecked`],
+              ["Checked", currentStatuses.length, `${domains.length - currentStatuses.length} unchecked`],
               ["Passing", passingCount, "Pointing to platform"],
-              ["Failing", failingCount, "DNS attention needed"],
+              ["Attention", failingCount, "Domain, DNS, or HTTPS needs review"],
               ["Expiring", expiringAssignments, "Assignments expired or due within 7 days"],
             ].map(([label, value, detail]) => (
               <div key={String(label)} className="dashboard-subpanel p-3 shadow-none">
@@ -269,7 +271,7 @@ export function AdminDomainPool({
           <div className="mt-4 grid gap-3 md:grid-cols-[1fr_auto_auto_auto_auto]">
             <input aria-label="Search domains" value={search} onChange={(event) => setSearch(event.target.value.toLowerCase())} placeholder="Search domains..." className="h-10 rounded-md border border-slate-300 px-3 text-sm outline-none focus:border-slate-900" />
             <select aria-label="Filter domains" value={filter} onChange={(event) => setFilter(event.target.value as Filter)} className="h-10 rounded-md border border-slate-300 px-3 text-sm">
-              <option value="ALL">All domains</option><option value="OPEN">Open</option><option value="ASSIGNED">Assigned</option><option value="IN_USE">With links</option><option value="PASS">Passing</option><option value="FAILING">Failing</option><option value="UNCHECKED">Unchecked</option>
+              <option value="ALL">All domains</option><option value="OPEN">Open</option><option value="ASSIGNED">Assigned</option><option value="IN_USE">With links</option><option value="PASS">DNS matches</option><option value="FAILING">Needs attention</option><option value="UNCHECKED">Unchecked</option>
             </select>
             <select aria-label="Sort domains" value={sort} onChange={(event) => setSort(event.target.value as Sort)} className="h-10 rounded-md border border-slate-300 px-3 text-sm">
               <option value="NEWEST">Newest</option><option value="HOST">Hostname</option><option value="LINKS">Most links</option><option value="DNS">DNS state</option>
@@ -288,11 +290,15 @@ export function AdminDomainPool({
               const linkCount = domain._count?.links ?? 0;
               const assignmentCount = domain.assignedUsers?.length ?? 0;
               const blocked = linkCount > 0 || assignmentCount > 0;
+              const tlsResult = tlsStatuses[domain.id];
+              const healthLabel = domain.status !== "ACTIVE" ? `Domain ${domain.status.toLowerCase()}` : tlsResult?.status === "error" ? "HTTPS check failed" : result?.state === "PASS" && tlsResult?.status !== "valid" ? "DNS matches; HTTPS not verified" : result ? stateLabels[result.state] : "DNS unchecked";
+              const healthy = domain.status === "ACTIVE" && result?.state === "PASS" && tlsResult?.status === "valid";
+              const attention = domain.status !== "ACTIVE" || (result && result.state !== "PASS") || tlsResult?.status === "error";
               return (
                 <article key={domain.id} className="dashboard-row p-3">
                   <div className="grid gap-3 xl:grid-cols-[1.4fr_1fr_auto] xl:items-center">
                     <div className="min-w-0">
-                      <p className="truncate font-semibold text-slate-950"><input type="checkbox" aria-label={`Select ${domain.hostString}`} className="mr-2" checked={selectedIds.includes(domain.id)} onChange={(event) => setSelectedIds((current) => event.target.checked ? [...current, domain.id] : current.filter((id) => id !== domain.id))} /><span className={result?.state === "PASS" ? "mr-2 text-emerald-600" : result ? "mr-2 text-rose-600" : "mr-2 text-slate-500"} title={result ? stateLabels[result.state] : "DNS unchecked"} aria-label={result ? stateLabels[result.state] : "DNS unchecked"}>{result?.state === "PASS" ? "● ✓" : result ? "● !" : "● ?"}</span>{domain.hostString}</p>
+                      <p className="truncate font-semibold text-slate-950"><input type="checkbox" aria-label={`Select ${domain.hostString}`} className="mr-2" checked={selectedIds.includes(domain.id)} onChange={(event) => setSelectedIds((current) => event.target.checked ? [...current, domain.id] : current.filter((id) => id !== domain.id))} /><span className={healthy ? "mr-2 text-emerald-600" : attention ? "mr-2 text-rose-600" : "mr-2 text-slate-500"} title={healthLabel} aria-label={healthLabel}>{healthy ? "● ✓" : attention ? "● !" : "● ?"}</span>{domain.hostString}</p>
                       <p className="text-sm text-slate-500">{linkCount} links · {assignmentLabel(domain)} · Added {new Date(domain.createdAt).toLocaleDateString()}</p>
                       {result ? <p className="text-xs text-slate-500">Last DNS check: {new Date(result.checkedAt).toLocaleString()}</p> : null}
                     </div>
@@ -301,14 +307,17 @@ export function AdminDomainPool({
                       <span className={`rounded-full px-3 py-1 ${result?.state === "PASS" ? "bg-emerald-50 text-emerald-700" : result ? "bg-amber-50 text-amber-700" : "bg-slate-50 text-slate-600"}`}>
                         {result ? stateLabels[result.state] : "Unchecked"}
                       </span>
+                      {tlsResult?.status === "error" ? <span className="rounded-full bg-red-50 px-3 py-1 text-red-700">HTTPS failed</span> : null}
                     </div>
                     <div className="flex flex-wrap gap-2 xl:justify-end">
                       <Button type="button" className="h-8 bg-cyan-600 px-3 hover:bg-cyan-500" disabled={checkingIds.includes(domain.id)} onClick={() => void checkDomain(domain)}>{checkingIds.includes(domain.id) ? "Checking" : "Check DNS"}</Button>
-                      <Button type="button" className="h-8 bg-slate-600 px-3" disabled={Boolean(tlsCheckingId)} onClick={() => void checkTls(domain)}>{tlsCheckingId === domain.id ? "Checking TLS" : "Check TLS"}</Button>
+                      <Button type="button" className="h-8 bg-slate-600 px-3" disabled={tlsCheckingIds.includes(domain.id) || checkingIds.includes(domain.id)} onClick={() => void checkTls(domain)}>{tlsCheckingIds.includes(domain.id) ? "Checking HTTPS" : "Check HTTPS"}</Button>
                       {result ? <Button type="button" className="h-8 bg-slate-600 px-3 hover:bg-slate-500" onClick={() => setDetailsId(detailsId === domain.id ? "" : domain.id)}>{detailsId === domain.id ? "Hide DNS" : "DNS Details"}</Button> : null}
                       <Button type="button" title={blocked ? `Remove ${linkCount ? `${linkCount} links` : ""}${linkCount && assignmentCount ? " and " : ""}${assignmentCount ? `${assignmentCount} assignments` : ""} first` : `Delete ${domain.hostString}`} className="h-8 bg-red-600 px-3 hover:bg-red-500" disabled={blocked || deletingId === domain.id} onClick={() => void deleteDomain(domain)}>{deletingId === domain.id ? "Deleting" : "Delete"}</Button>
                     </div>
                   </div>
+                  {domain.status !== "ACTIVE" ? <p className="mt-2 text-xs text-amber-600">Domain status is {domain.status}; public links require an active domain.</p> : null}
+                  {result ? <p role="status" className="mt-2 text-xs text-slate-500">DNS: {result.message}</p> : null}
                   {tlsStatuses[domain.id] ? <p role="status" className="mt-2 text-xs text-slate-500">HTTPS: {tlsStatuses[domain.id].message}{tlsStatuses[domain.id].validTo ? ` Expires ${new Date(tlsStatuses[domain.id].validTo!).toLocaleDateString()}.` : ""}</p> : null}
                   {result && detailsId === domain.id ? (
                     <div className="dashboard-subpanel mt-3 grid gap-3 p-3 text-xs shadow-none md:grid-cols-2">

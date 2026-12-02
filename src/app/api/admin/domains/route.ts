@@ -76,6 +76,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "That global domain is already registered." }, { status: 409 });
     }
 
-    return NextResponse.json({ error: "Domain is already registered." }, { status: 409 });
+    console.error("Unable to add domain", error);
+    return noStoreJson({ error: "Unable to add the domain. Please retry or check the server logs." }, { status: 500 });
   }
 }

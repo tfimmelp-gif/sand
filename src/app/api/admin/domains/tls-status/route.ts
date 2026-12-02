@@ -1,5 +1,6 @@
 import { isIP } from "node:net";
-import { connect } from "node:tls";
+import { request as httpsRequest } from "node:https";
+import type { TLSSocket } from "node:tls";
 import { getServerSession } from "next-auth";
 import { NextResponse } from "next/server";
 import { authOptions } from "@/lib/auth";
@@ -19,12 +20,19 @@ export async function GET(request: Request) {
   const target = [dns.expectedA, dns.expectedAaaa].find((address) => address && isIP(address) && [...dns.aRecords, ...dns.aaaaRecords].includes(address));
   if (!target) return noStoreJson({ status: "unavailable", message: "Configure a matching PUBLIC_SERVER_IP or PUBLIC_SERVER_IPV6 to check certificates." });
   const result = await new Promise<{ status: string; message: string; validTo?: string }>((resolve) => {
-    const socket = connect({ host: target, port: 443, servername: domain.hostString, rejectUnauthorized: true, timeout: 5000 });
     let settled = false;
-    const finish = (value: { status: string; message: string; validTo?: string }) => { if (settled) return; settled = true; socket.destroy(); resolve(value); };
-    socket.once("secureConnect", () => { const cert = socket.getPeerCertificate(); if (!cert.valid_to) return finish({ status: "unavailable", message: "Certificate details unavailable." }); finish({ status: "valid", message: "Certificate is valid for this domain.", validTo: new Date(cert.valid_to).toISOString() }); });
-    socket.once("error", () => finish({ status: "error", message: "TLS connection or certificate validation failed." }));
-    socket.once("timeout", () => finish({ status: "error", message: "TLS check timed out." }));
+    const finish = (value: { status: string; message: string; validTo?: string }) => { if (settled) return; settled = true; resolve(value); };
+    const req = httpsRequest({ host: target, port: 443, servername: domain.hostString, headers: { Host: domain.hostString }, method: "HEAD", path: "/", rejectUnauthorized: true, timeout: 5000 }, (response) => {
+      const cert = (response.socket as TLSSocket).getPeerCertificate();
+      const validTo = cert.valid_to ? new Date(cert.valid_to).toISOString() : undefined;
+      const code = response.statusCode ?? 0;
+      response.resume();
+      if (code >= 500 || !code) return finish({ status: "error", message: `HTTPS server returned HTTP ${code || "unknown"}.`, validTo });
+      finish({ status: "valid", message: `HTTPS responded (HTTP ${code}) with a valid certificate. Check the individual link separately.`, validTo });
+    });
+    req.once("error", () => finish({ status: "error", message: "HTTPS connection or certificate validation failed." }));
+    req.once("timeout", () => { req.destroy(); finish({ status: "error", message: "HTTPS check timed out." }); });
+    req.end();
   });
   return noStoreJson(result);
 }
